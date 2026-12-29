@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
+from collections import Counter, defaultdict
 
 from .extract import join_words
 from .layout import rows_of, BULLET
@@ -76,9 +77,70 @@ class Lattice:
         self.bbox, self.h, self.v, self.fills = bbox, h, v, fills
 
 
+def _row_borders(bands, nc):
+    """Do rules separate single rows (whose cells may wrap), or blocks of several rows?
+
+    bands: for each stretch between two rules, how many cells each of its text lines fills.
+    """
+    bands = [b for b in bands if b]
+    full = [sum(1 for n in b if n >= max(2, nc - 1)) for b in bands]
+    return bool(bands) and max(full) < 4 and sum(1 for n in full if n > 1) <= .4 * len(bands)
+
+
+def _implied_columns(rules, vrules, words):
+    """Column borders told by the gaps in row borders.
+
+    Word draws a row border cell by cell, so a table without vertical lines still shows where its
+    columns meet: every row border breaks at the same x.
+    """
+    lines = []                                       # [y, [(a, b), ...]]
+    for y, a, b in sorted(rules):
+        if b - a < 14:
+            continue
+        if lines and y - lines[-1][0] < 1.6:
+            lines[-1][1].append((a, b))
+        else:
+            lines.append([y, [(a, b)]])
+    groups = defaultdict(list)
+    for y, seg in lines:
+        seg.sort()
+        cuts = [(b + c) / 2 for (_, b), (c, _) in zip(seg, seg[1:]) if -3 < c - b < 2.5]
+        if len(cuts) == len(seg) - 1:                # one line from end to end, possibly in pieces
+            key = next((k for k in groups if abs(k[0] - seg[0][0]) < 4 and abs(k[1] - seg[-1][1]) < 4), None)
+            groups[key or (seg[0][0], seg[-1][1])].append((y, cuts))
+    out = []
+    near = lambda x, cuts: any(abs(x - c) < 3 for c in cuts)
+    for (x0, x1), rows in groups.items():
+        if any(x0 - 4 < x < x1 + 4 and p < rows[-1][0] and q > rows[0][0] for x, p, q in vrules):
+            continue                                 # drawn columns speak for themselves
+        count = Counter()
+        for _, cuts in rows:
+            for c in cuts:
+                count[next((x for x in count if abs(x - c) < 3), c)] += 1
+        cols = [x for x, n in count.items() if n >= 4]
+        if not cols:
+            continue
+        add, bands = [], []
+        for (ya, ca), (yb, cb) in zip(rows, rows[1:]):
+            mid = [w for w in words if ya < w.base < yb + 1 and x0 - 3 < w.x0 < x1]
+            if not any(near(x, ca) and near(x, cb) for x in cols):
+                continue
+            bands.append([len(_segments(r)) for r in rows_of(mid)])
+            for x in cols:
+                a, b = near(x, ca), near(x, cb)
+                if a and b or (a or b) and not any(w.x0 < x - 2 and w.x1 > x + 2 for w in mid):
+                    add.append((x, ya, yb))
+            add += [(x0, ya, yb), (x1, ya, yb)]
+        if _row_borders(bands, len(cols) + 1):
+            out += add
+    return out
+
+
 def lattices(page) -> list:
     """Connected groups of crossing horizontal and vertical rules."""
     h, v = list(page.hrules), list(page.vrules)
+    if len(h) < 4000:
+        v += _implied_columns(h, page.vrules, page.words)
     # Shaded cells give edges even when no line is drawn.
     fills = [f for f in page.fills if f[2] - f[0] > 6 and f[3] - f[1] > 6
              # a tall panel with nothing printed on it is background (Word's comment pane), not a cell
@@ -281,7 +343,8 @@ def from_lattice(lat, words, vocab=None, side=(), turn=0, damaged=False, insets=
                 placed += 1
                 break
     filled = sum(1 for c in cells if c.raw)
-    if filled < 2 or filled < .12 * len(cells) and len(cells) > 12:
+    blank_form = nc > 1 and all(c.raw for c in cells if c.row == 0)
+    if filled < 2 or filled < .12 * len(cells) and len(cells) > 12 and not blank_form:
         return None, inside
     bold = [all(w.style.bold for w in b) if b else None for b in bucket]
     t = _tidy(cells, nr, nc, xs, ys, bold)
@@ -424,7 +487,7 @@ def _columns(seg_rows, x0, x1):
     return seps
 
 
-def from_text(words, x0, x1, hlines=(), method="rules", min_cols=2, side=(), turn=0):
+def from_text(words, x0, x1, hlines=(), method="rules", min_cols=2, side=(), turn=0, whole=True):
     """Region with aligned text -> Table."""
     rows = rows_of(words)
     segs = [_segments(r) for r in rows]
@@ -458,6 +521,14 @@ def from_text(words, x0, x1, hlines=(), method="rules", min_cols=2, side=(), tur
                     continue
             cells.append([c0, c1, s])
         grid.append([r[0].base, max(w.style.size for w in r), cells])
+    band = lambda y: bisect_left(edges, y)
+    edges, one_row = sorted(hlines), False
+    if len(edges) >= 5 and whole:                 # (redaction bars wipe out some of the rules)
+        # Are the rules row borders? Then each band is one row, however its cells wrap.
+        bands = defaultdict(list)
+        for base, _, cells in grid:
+            bands[band(base - 1)].append(len(cells))
+        one_row = _row_borders(bands.values(), nc)
     # Wrapped lines: a row that leaves the key column empty and sits tight below continues the row above.
     gaps = sorted(b[0] - a[0] for a, b in zip(grid, grid[1:]))
     out = []
@@ -474,14 +545,22 @@ def from_text(words, x0, x1, hlines=(), method="rules", min_cols=2, side=(), tur
             cont = tight and not ruled and not has_key and all(c[0] in prev_cols for c in cells) and \
                 (gaps[-1] > 1.12 * gaps[0] and base - pb < 1.08 * gaps[0] or len(cells) < max(2, nc - 1) or
                  all(c[2][0].text[:1].islower() for c in cells))
+            if not cont and tight and not ruled and has_key and pc[0][0] == 0 and len(cells) < max(2, len(pc)) and \
+                    pc[0][2][-1].text.endswith("-") and cells[0][2][0].text[:1].islower():
+                cont = True                          # "Life-" / "threatening"
             # wrapped key column: more than one line gap size exists and this one is the tight kind
             if not cont and tight and not ruled and has_key and gaps[-1] > 1.3 * gaps[0] and base - pb < 1.1 * gaps[0] \
                     and all(c[0] in prev_cols for c in cells) and len(cells) < max(2, len(pc)):
                 cont = True
+            if one_row:
+                cont = band(base - 1) == band(pb - 1)
         if cont:
             out[-1][0] = base
             for c0, c1, s in cells:
-                hit = next(c for c in out[-1][2] if c[0] == c0)
+                hit = next((c for c in out[-1][2] if c[0] == c0), None)
+                if hit is None:
+                    out[-1][2].append([c0, c1, list(s)])
+                    continue
                 hit[1] = max(hit[1], c1)
                 hit[2] = hit[2] + s
         else:
@@ -568,7 +647,7 @@ def ruled_regions(page, words, taken):
         if len(inside) < 4:
             continue
         t = from_text(inside, min(r[1], min(w.x0 for w in inside)) - 1, max(r[2], max(w.x1 for w in inside)) + 1, ys, "rules", 2,
-                      [w for w in page.side if ys[0] - 2 < w.y0 and w.y1 < ys[-1] and r[1] - 6 < w.x0 < r[2] + 6], page.turn)
+                      [w for w in page.side if ys[0] - 2 < w.y0 and w.y1 < ys[-1] and r[1] - 6 < w.x0 < r[2] + 6], page.turn, not page.black)
         if t is not None and t.n_cols == 2 and sum(1 for c in t.cells if c.col == 0 and re.match(r"^\d+(\.\d+)+\.?$", c.raw)) >= .5 * t.n_rows:
             continue                        # numbered headings between rules
         if t is None or len(grp) < 3 and t.n_cols < 3:
