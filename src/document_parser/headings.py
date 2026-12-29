@@ -149,16 +149,28 @@ def _toc_levels(es):
             groups[-1].append(x)
         else:
             groups.append([x])
-    starts = [g[0] - 1.5 for g in groups]
-    rank = lambda e: bisect_right(starts, e.x0)
+    # stray indents (wrapped lines, page numbers) are not levels
+    solid = [g for g in groups if len(g) >= max(2, .015 * len(es)) and g[0] < xs[0] + 200] or groups[:1]
+    if max(map(len, solid)) > .88 * len(es) > 17:
+        solid = solid[:1]                        # one shared indent: the list is flat
+    starts = [g[0] - 1.5 for g in solid]
+    rank = lambda e: max(1, bisect_right(starts, e.x0))
+    outer = [i for i, e in enumerate(es) if rank(e) == 1]
+    if len(starts) > 2 and len(outer) > 1 and outer[-1] == len(outer) - 1:
+        # Outermost entries that never come back once the next level begins are front matter
+        # printed without a number; they are not the parents of all that follows.
+        del starts[1]
     votes = defaultdict(Counter)
     for e in es:
         d = number_depth(e.title)
         if d:
             votes[rank(e)][d] += 1
-    styles = sorted({(e.size, e.bold) for e in es}, reverse=True)
+    if sum(map(lambda v: sum(v.values()), votes.values()))  < .25 * len(es) and len(es) > 7:
+        votes = {}                               # "Appendix 1" among unnumbered entries: trust the indents
+    looks = Counter((e.size, e.bold) for e in es)
+    styles = sorted((k for k, n in looks.items() if n >= max(1, .02 * len(es))), reverse=True)
     for e in es:
-        d = number_depth(e.title)
+        d = number_depth(e.title) if votes else 0
         if d:
             e.level = d
         elif votes:
@@ -168,7 +180,8 @@ def _toc_levels(es):
         elif len(starts) > 1:
             e.level = rank(e)
         else:
-            e.level = styles.index((e.size, e.bold)) + 1 if len(styles) <= 5 else 1
+            # flat list: it proves these are headings but says nothing about depth (0 = unknown)
+            e.level = 1 + sum(1 for k in styles if k > (e.size, e.bold)) if 2 <= len(styles) <= 5 else 0
 
 
 # ---- matching anchors to text blocks ------------------------------------------
@@ -272,7 +285,7 @@ def _key(b):
 
 def _prominence(k):
     size, bold, italic, under, caps, color, fam = k
-    return .9 * caps + 1.0 * bold + .4 * under - .35 * italic + .3 * bool(color) + {"R": 1.5, "L": .6, "": 0}[fam]
+    return 1.3 * caps + 1.0 * bold + .4 * under - .35 * italic + .3 * bool(color) + {"R": 1.5, "L": .6, "": 0}[fam]
 
 
 def _looks_like_heading(b, body):
@@ -365,7 +378,14 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
     if not cand:
         return
     # -- 3. levels from anchors
+    # A handful of numbered lines in an unnumbered document are strays, not a numbering scheme.
+    deep = sum(1 for i in cand if live[i].depth)
+    if deep < 5 and deep < .3 * len(cand):
+        for i in cand:
+            live[i].depth = 0
     multi = any(live[i].depth > 1 for i in cand)
+    if not multi:
+        _refine(live, [i for i in cand if i in anchored and anchored[i][1] == "toc"], anchored)
     votes = defaultdict(list)
     for i in cand:
         b = live[i]
@@ -374,7 +394,7 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
             b.level, b.source, b.conf = b.depth, "number", .97
             if a is None and b.depth == 1 and not multi:
                 b.level = 0                          # "1." alone says little; let style decide
-        elif a:
+        elif a and a[0]:
             b.level, b.source = a
             b.conf = .97 if a[1] == "bookmark" else .95
         elif b.tag and b.tag[1:].isdigit():
@@ -423,6 +443,45 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
                 cur = _enclosing(live, cand, i, p)
                 b.level, b.source, b.conf = (cur or max(above)) + 1, "style", .6
     _close_gaps(live, cand)
+
+
+def _refine(live, listed, anchored):
+    """Split contents-page levels that the page typography shows to be several levels.
+
+    Many contents pages indent less than the document nests, down to not at all. The entries are
+    certain to be headings, so their styles can be ranked without the noise of bold labels.
+    """
+    if len(listed) < 8:
+        return
+    flat = len({anchored[i][0] for i in listed}) == 1
+    tiers = defaultdict(Counter)
+    for i in listed:
+        tiers[anchored[i][0]][live[i].key] += 1
+    rank = _rank_styles(live, listed)
+    sub = {}
+    for lv, styles in tiers.items():
+        total = sum(styles.values())
+        solid = [k for k, n in styles.items() if n >= max(3, .05 * total)]
+        if flat:
+            order = sorted({rank[k] for k in solid})
+            for k in styles:
+                sub[lv, k] = sum(1 for r in order if r < rank[k]) if order else 0
+        else:                                    # indentation did speak: only a clear size step overrules it
+            cuts = []
+            for z in sorted({k[0] for k in solid}, reverse=True):
+                if not cuts or cuts[-1] - z >= 1:
+                    cuts.append(z)
+            for k in styles:
+                sub[lv, k] = max(0, sum(1 for c in cuts if c > k[0] + .5) if cuts else 0)
+            deepest = max(0, len(cuts) - 1)
+            for k in styles:
+                sub[lv, k] = min(sub[lv, k], deepest)
+    pairs = sorted({(anchored[i][0], sub[anchored[i][0], live[i].key]) for i in listed})
+    if len(pairs) > len(tiers):
+        new = {p: n + 1 for n, p in enumerate(pairs)}
+        for i in listed:
+            lv = anchored[i][0]
+            anchored[i] = (new[lv, sub[lv, live[i].key]], "toc")
 
 
 def _score(k):
@@ -545,13 +604,38 @@ def _rank_styles(live, cand):
         s += .4 if first[a] < first[b] else -.4
         s += .4 * ((count[b] > count[a]) - (count[b] < count[a]))
         return s
+    # Styles seen a few times and only in the opening or closing pages (a cover heading, a signature
+    # block, an amendment history) are not a tier of the hierarchy; ranking them would push every real section one level down.
+    last_page = max(b.page for b in live) or 1
+    pages = defaultdict(list)
+    for i in cand:
+        pages[live[i].key].append(live[i].page)
+    front = {k for k in keys if count[k] <= 5
+             and (max(pages[k]) <= max(4, .12 * last_page) or min(pages[k]) >= .88 * last_page)} if last_page > 8 else set()
+    if len(front) < len(keys):
+        keys = [k for k in keys if k not in front]
+    else:
+        front = set()
     wins = {k: (sum(1 for j in keys if j != k and above(k, j) > 0), sum(above(k, j) for j in keys if j != k)) for k in keys}
     order = sorted(keys, key=lambda k: wins[k], reverse=True)
-    out, lv = {}, 0
+    rank = {k: n for n, k in enumerate(order)}
+    # Does style b ever open directly inside a section headed by style a?
+    inside = Counter()
+    for a, b in zip(seq, seq[1:]):
+        if a in rank and b in rank and rank[a] < rank[b]:
+            inside[a, b] += 1
+    out, lv, tier = {}, 0, []
     for n, k in enumerate(order):
-        if n == 0 or above(order[n - 1], k) >= .9 or stacked[order[n - 1], k]:
+        near = n > 0 and above(order[n - 1], k) < .8 and not stacked[order[n - 1], k]
+        # A rare style that never contains the next one is its sibling, not its parent.
+        sibling = n > 0 and all(count[t] <= .2 * count[k] and not inside[t, k] for t in tier)
+        if n == 0 or not (near or sibling):
             lv += 1
+            tier = []
         out[k] = lv
+        tier.append(k)
+    for k in front:
+        out[k] = 1 + max((out[j] for j in keys if above(j, k) > 0), default=0)
     return out
 
 

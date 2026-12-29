@@ -193,8 +193,11 @@ class Extractor:
                 u += 29
                 raw_font = None
             obj = getobj(tp, i)
-            if shifted and u < 98 and raw_font is not None and self._font(obj)[0] in shifted:
-                u += 29
+            if shifted and raw_font is not None and self._font(obj)[0] in shifted:
+                # glyphs 98 and up follow the MacRoman upper half
+                u = u + 29 if u < 98 else ord(bytes([u + 30]).decode("mac_roman")) if u < 226 else u
+            if 0x7F <= u < 0xA0:
+                u = 0xFFFD                       # visible sign that a character could not be decoded
             raw_font = ""
             key = C.cast(obj, C.c_void_p).value
             if key != obj_key:

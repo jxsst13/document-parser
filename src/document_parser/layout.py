@@ -25,6 +25,9 @@ class Line:
             bold += k * w.style.bold
             ital += k * w.style.italic
         (self.size, self.color, self.base), _ = n.most_common(1)[0]
+        big = max(w.style.size for w in main)
+        if self.size < big <= 1.6 * self.size and all(w.text.upper() == w.text for w in main):
+            self.size = big                    # SMALL CAPS set as two sizes
         self.y0 = self.base - .8 * self.size
         self.y1 = self.base + .22 * self.size
         self.bold, self.italic = bold > .85 * tot, ital > .85 * tot
