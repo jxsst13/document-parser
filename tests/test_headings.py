@@ -1,7 +1,7 @@
 import pytest
 from document_parser import parse
 from document_parser.headings import NUMBER, _number_chain, number_depth
-from pdfkit import LOREM, report
+from pdfkit import LOREM, PDF, report
 
 SECTIONS = [(1, "1", "Introduction"), (2, "1.1", "Background"), (3, "1.1.1", "Disease burden"), (3, "1.1.2", "Current care"),
             (2, "1.2", "Rationale"), (1, "2", "Objectives"), (2, "2.1", "Primary objective"), (2, "2.2", "Secondary objectives"),
@@ -101,3 +101,19 @@ def test_number_chain_outvotes_a_wrong_early_number():
 
 def test_number_regex_ignores_abbreviations():
     assert not NUMBER.match("e.g. this") and not NUMBER.match("USA is")
+
+
+def test_reference_list_set_small_closes_the_document_and_its_entries_are_not_headings():
+    d = report(SECTIONS, numbers=False).page().text(72, 60, "References", 9.5, "b")
+    d.para(72, 90, ["Fc, B. (2013). The validation of a scale for staff who leave."], 9.5, "b").para(72, 120, LOREM, 9.5)
+    assert got(parse(d.build())) == want(False) + [(1, "References")]
+
+
+def test_contents_page_with_a_page_number_column_per_level():
+    d = PDF().page().text(200, 200, "A Study", 20, "b").page().text(72, 60, "Table of Contents", 14, "b")
+    names = [("Alpha part", 1), ("Beta detail", 2), ("Gamma detail", 2), ("Delta part", 1), ("Epsilon detail", 2), ("Zeta detail", 2)]
+    for k, (n, lv) in enumerate(names):
+        d.text(72 if lv == 1 else 110, 100 + 20 * k, n + " " + "." * (60 if lv == 1 else 40)).text(520 if lv == 1 else 420, 100 + 20 * k, str(k + 1))
+    for k, (n, _) in enumerate(names):
+        d.page().para(72, 80 + 9 * k, LOREM).text(72, 250 + 9 * k, n, 11).para(72, 290 + 9 * k, LOREM)
+    assert got(parse(d.build())) == [(lv, n) for n, lv in names]

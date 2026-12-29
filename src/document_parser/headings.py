@@ -28,6 +28,9 @@ NUMBER = re.compile(r"^(?:(section|appendix|annex|chapter|attachment)\s+)?((?:\d
 ROMAN = re.compile(r"^(?=[IVX])(X{0,3}(IX|IV|V?I{0,3}))\.\s+\S")
 LETTER = re.compile(r"^[A-Z]\.\s+\S")
 CONTENTS = re.compile(r"^(table\s+of\s+contents?|contents|(list|table)\s+of\s+(in-?text\s+)?(tables?|figures?|appendices|attachments|tables\s+and\s+figures|abbreviations.*))(\s*\(?(continued|cont.?d?)\)?)?:?$", re.I)
+# back sections are often set smaller than the text, their heading included
+BACK = re.compile(r"^(references?|bibliography|literature(\s+cited)?|works\s+cited|list\s+of\s+references)$", re.I)
+CITATION = re.compile(r"\((19|20)\d\d[a-z]?\)\.\s")
 ENTRY = re.compile(r"^(?P<t>.*?\S)\s*(?P<d>(?:[.…_·‥]\s*){2,})?\s*(?P<p>\d{1,4}|[ivxl]{1,6})$")
 
 
@@ -93,7 +96,10 @@ def read_toc(pages):
         # the page numbers of a contents page line up on the right
         edge = Counter(round(h[2][2] / 3) for h in hits)
         best = edge.most_common(1)[0][0] if edge else 0
-        hits = [h for h in hits if abs(h[2][2] / 3 - best) < 1.7]
+        # (deeper entries may have a column of their own, further in)
+        columns = {k for k, n in edge.items() if n >= max(2, .15 * len(hits))}
+        hits = [h for h in hits if abs(h[2][2] / 3 - best) < 1.7 or
+                h[2][3] and any(abs(h[2][2] / 3 - k) < 1.7 for k in columns)]
         led = sum(1 for h in hits if h[2][3])
         nums = [int(h[2][1]) for h in hits if h[2][1].isdigit()]
         mono = sum(1 for a, b in zip(nums, nums[1:]) if b >= a) >= .75 * max(1, len(nums) - 1)
@@ -309,7 +315,7 @@ def _prominence(k):
 
 def _looks_like_heading(b, body):
     t = b.text
-    if b.item is not None or b.dead or b.nlines > 3 or len(t) > 180 or CAPTION.match(t):
+    if b.item is not None or b.dead or b.nlines > 3 or len(t) > 180 or CAPTION.match(t) or CITATION.search(t):
         return False
     letters = sum(c.isalpha() for c in t)
     if letters < 3 or letters < .45 * len(t.replace(" ", "")) or b.shared_row or t.count(SUP_ON) > 1 or BULLET.match(t.split()[0]):
@@ -318,7 +324,7 @@ def _looks_like_heading(b, body):
         return False
     if t[0].islower() or t[0] in "([\"“" or re.search(r"@|https?:|www\.", t):
         return False
-    if b.size < body.size - .6:
+    if b.size < body.size - .6 and not (b.bold and b.air and BACK.match(t)):
         return False
     if t.endswith(":") and not (b.bold or b.size > body.size + .8):
         return False
@@ -384,11 +390,12 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
         ok = i in anchored or i in chain or bool(b.depth)
         if i in chain:
             b.depth = nums[i]
-        if not ok and b.tag and b.distinct and b.nlines <= 4 and b.text[-1] not in ".;," and not CAPTION.match(b.text):
+        cover = b.page == 0 and n_pages > 2 and not first_page_prose        # typography and tags alike
+        if not ok and b.tag and not cover and b.distinct and b.nlines <= 4 and b.text[-1] not in ".;," and not CAPTION.match(b.text) and not CITATION.search(b.text):
             ok = True
         if not ok and _looks_like_heading(b, body):
-            if b.page == 0 and n_pages > 2 and not first_page_prose:
-                continue                             # cover page typography
+            if cover:
+                continue
             ok = True
         if ok:
             b.key = _key(b)
@@ -479,6 +486,9 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
             b.level, b.source, b.conf = base + local[i], "number", .8
         elif base is not None and b.level <= base:
             base = None
+    last = [i for i in cand if BACK.match(live[i].text)]
+    if len(last) == 1 and live[last[0]].source == "style" and live[last[0]].page > .5 * n_pages:
+        live[last[0]].level = 1                      # one list of references closes the whole document
     _close_gaps(live, cand, not local and any(live[i].source == "number" for i in cand))
 
 

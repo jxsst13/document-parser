@@ -119,7 +119,7 @@ def test_sideways_and_upside_down_text_is_kept():
     d = PDF().page().para(72, 80, LOREM).para(72, 200, LOREM).text(560, 400, "Max dose 40 mg", 11, angle=90)
     assert "Max dose 40 mg" in md(d)
     d = PDF().page().para(72, 80, LOREM).para(72, 200, LOREM)
-    d._op(f"BT /r 11 Tf -1 0 0 -1 300 100 Tm (Stop at grade 3) Tj ET".encode())
+    d._op("BT /r 11 Tf -1 0 0 -1 300 100 Tm (Stop at grade 3) Tj ET".encode())
     assert "Stop at grade 3" in md(d)
 
 
