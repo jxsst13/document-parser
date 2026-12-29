@@ -1,0 +1,173 @@
+"""Public document model. Coordinates are points, origin top-left of the upright page."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Iterator, Optional
+
+# Private-use markers wrap superscripts so that renderers can decide how to show them.
+SUP_ON, SUP_OFF = "\ue000", "\ue001"
+
+
+def plain(s: str) -> str:
+    """Marked-up internal text -> plain text; superscripts become ^x."""
+    return s.replace(SUP_ON, "^").replace(SUP_OFF, "")
+
+
+@dataclass
+class Block:
+    page: int                       # 1-based page the block starts on
+    bbox: tuple                     # (x0, y0, x1, y1) on that page
+    kind: str = field(default="block", init=False)
+
+
+@dataclass
+class Paragraph(Block):
+    raw: str = ""
+
+    def __post_init__(self):
+        self.kind = "paragraph"
+
+    @property
+    def text(self) -> str:
+        return plain(self.raw)
+
+
+@dataclass
+class ListItem(Block):
+    raw: str = ""
+    marker: str = "-"
+    depth: int = 0
+
+    def __post_init__(self):
+        self.kind = "list_item"
+
+    @property
+    def text(self) -> str:
+        return plain(self.raw)
+
+
+@dataclass
+class Cell:
+    row: int
+    col: int
+    raw: str
+    rowspan: int = 1
+    colspan: int = 1
+
+    @property
+    def text(self) -> str:
+        return plain(self.raw)
+
+
+@dataclass
+class Table(Block):
+    n_rows: int = 0
+    n_cols: int = 0
+    cells: list = field(default_factory=list)
+    header_rows: int = 1
+    caption: Optional[str] = None
+    pages: list = field(default_factory=list)   # every page the table covers
+    method: str = "ruled"                       # ruled | rules | aligned
+    regions: list = field(default_factory=list)  # [(page, bbox)]
+
+    def __post_init__(self):
+        self.kind = "table"
+
+    @property
+    def grid(self) -> list:
+        """Rectangular list of rows; a merged cell's text is repeated in every slot it covers."""
+        g = [[""] * self.n_cols for _ in range(self.n_rows)]
+        for c in self.cells:
+            for i in range(c.row, min(c.row + c.rowspan, self.n_rows)):
+                for j in range(c.col, min(c.col + c.colspan, self.n_cols)):
+                    g[i][j] = c.text
+        return g
+
+    @property
+    def has_spans(self) -> bool:
+        return any(c.rowspan > 1 or c.colspan > 1 for c in self.cells)
+
+
+@dataclass
+class Figure(Block):
+    caption: Optional[str] = None
+    text: str = ""                  # labels found inside the figure
+    path: Optional[str] = None      # set when images are extracted
+
+    def __post_init__(self):
+        self.kind = "figure"
+
+
+@dataclass
+class Section:
+    title: str
+    level: int                      # 1 = top level; 0 = the document root
+    page: int = 1
+    bbox: tuple = ()
+    source: str = ""                # evidence for the level: bookmark | toc | tag | number | style
+    confidence: float = 1.0
+    blocks: list = field(default_factory=list)
+    children: list = field(default_factory=list)
+    parent: Optional["Section"] = field(default=None, repr=False, compare=False)
+
+    def walk(self) -> Iterator["Section"]:
+        yield self
+        for c in self.children:
+            yield from c.walk()
+
+    @property
+    def path(self) -> list:
+        """Titles from the top-level section down to this one."""
+        out, s = [], self
+        while s is not None and s.level > 0:
+            out.append(s.title)
+            s = s.parent
+        return out[::-1]
+
+    def find(self, text: str) -> Optional["Section"]:
+        """First section at or below this one whose title contains `text` (case-insensitive)."""
+        t = text.lower()
+        return next((s for s in self.walk() if s.level and t in s.title.lower()), None)
+
+
+@dataclass
+class Document:
+    root: Section
+    title: Optional[str]
+    n_pages: int
+    warnings: list = field(default_factory=list)
+
+    @property
+    def sections(self) -> list:
+        return self.root.children
+
+    def walk(self) -> Iterator[Section]:
+        """Every section in reading order (the root is skipped)."""
+        it = self.root.walk()
+        next(it)
+        return it
+
+    def find(self, text: str) -> Optional[Section]:
+        return self.root.find(text)
+
+    def _blocks(self, kind):
+        return [b for s in self.root.walk() for b in s.blocks if b.kind == kind]
+
+    @property
+    def tables(self) -> list:
+        return self._blocks("table")
+
+    @property
+    def figures(self) -> list:
+        return self._blocks("figure")
+
+    def outline(self) -> str:
+        return "\n".join("  " * (s.level - 1) + s.title for s in self.walk())
+
+    def to_markdown(self, **kw) -> str:
+        from .render import to_markdown
+        return to_markdown(self, **kw)
+
+    def to_dict(self) -> dict:
+        from .render import to_dict
+        return to_dict(self)

@@ -1,0 +1,445 @@
+"""PDFium -> compact per-page primitives (words, rules, fills, images).
+
+Everything is mapped to upright, top-left-origin coordinates here, so no later
+stage has to care about /Rotate, crop boxes or sideways landscape tables.
+"""
+from __future__ import annotations
+
+import ctypes as C
+import math
+import re
+from collections import Counter
+
+import pypdfium2 as pdfium
+import pypdfium2.raw as R
+
+from .model import SUP_OFF, SUP_ON
+
+BOLD = re.compile(r"bold|black|heavy|semibold|demi|[-,]bd|medi(?!um)|cmbx", re.I)
+ITALIC = re.compile(r"ital|obli|[-,]it\b|cmti", re.I)
+MAX_OBJECTS = 40000      # per page; beyond this the page is a plot, not a layout
+
+
+class Style:
+    __slots__ = ("size", "bold", "italic", "color", "font", "angle", "mcid")
+
+    def __init__(self, size, bold, italic, color, font, angle, mcid):
+        self.size, self.bold, self.italic, self.color = size, bold, italic, color
+        self.font, self.angle, self.mcid = font, angle, mcid
+
+
+class Word:
+    __slots__ = ("text", "x0", "y0", "x1", "y1", "base", "style", "glue", "sup")
+
+    def __init__(self, text, x0, y0, x1, y1, base, style, glue):
+        self.text, self.x0, self.y0, self.x1, self.y1 = text, x0, y0, x1, y1
+        self.base, self.style, self.glue, self.sup = base, style, glue, False
+
+    def __repr__(self):
+        return f"W({self.text!r} {self.x0:.0f},{self.base:.0f})"
+
+
+class Page:
+    __slots__ = ("index", "width", "height", "words", "hrules", "vrules", "fills", "ink",
+                 "images", "turn", "geom", "roles", "side")
+
+    def __init__(self, index, width, height):
+        self.index, self.width, self.height = index, width, height
+        self.words, self.hrules, self.vrules, self.fills = [], [], [], []
+        self.ink, self.images = [], []       # boxes: vector drawing, raster images
+        self.side = []                       # words at a right angle to the page (rotated headers)
+        self.turn, self.geom = 0, None       # how to get back to PDF space
+        self.roles = {}                      # marked-content id -> structure role
+
+
+def _mul(a, m):
+    """Affine product: apply a, then m."""
+    return (a[0] * m[0] + a[1] * m[2], a[0] * m[1] + a[1] * m[3],
+            a[2] * m[0] + a[3] * m[2], a[2] * m[1] + a[3] * m[3],
+            a[4] * m[0] + a[5] * m[2] + m[4], a[4] * m[1] + a[5] * m[3] + m[5])
+
+
+def _utf16(fn, *args):
+    n = fn(*args, None, 0)
+    if n <= 2:
+        return ""
+    buf = C.create_string_buffer(n)
+    fn(*args, buf, n)
+    return buf.raw[:n - 2].decode("utf-16-le", "replace")
+
+
+class Extractor:
+    def __init__(self, doc: pdfium.PdfDocument, want_ink=True):
+        self.doc, self.want_ink = doc, want_ink
+        self.fonts = {}
+
+    # ---- fonts ---------------------------------------------------------
+    def _font(self, obj):
+        f = R.FPDFTextObj_GetFont(obj)
+        key = C.cast(f, C.c_void_p).value if f else 0
+        hit = self.fonts.get(key)
+        if hit is None:
+            name, bold, italic = "", False, False
+            if f:
+                n = R.FPDFFont_GetBaseFontName(f, None, 0)
+                buf = C.create_string_buffer(max(n, 1))
+                R.FPDFFont_GetBaseFontName(f, buf, n)
+                name = buf.value.decode("utf-8", "replace").split("+")[-1]
+                flags = R.FPDFFont_GetFlags(f)
+                bold = bool(BOLD.search(name)) or (flags > 0 and bool(flags & (1 << 18)))
+                italic = bool(ITALIC.search(name)) or (flags > 0 and bool(flags & (1 << 6)))
+            hit = self.fonts[key] = (name, bold, italic)
+        return hit
+
+    # ---- pages ---------------------------------------------------------
+    def page(self, i) -> Page:
+        page = self.doc[i]
+        try:
+            return self._page(page, i)
+        finally:
+            page.close()
+            self.fonts.clear()   # font handles do not outlive the page
+
+    def _page(self, page, i):
+        raw = page.raw
+        l, b, r, t = page.get_bbox()
+        rot = (page.get_rotation() // 90) % 4
+        words, turned = self._words(page)
+        # A sideways table on an unrotated page: turn the page so its text is upright.
+        turn = (rot + turned(rot)) % 4
+        w, h = r - l, t - b
+        if turn % 2:
+            w, h = h, w
+        if turn == 0:
+            fx = lambda x, y: (x - l, t - y)
+        elif turn == 1:
+            fx = lambda x, y: (y - b, x - l)
+        elif turn == 2:
+            fx = lambda x, y: (r - x, y - b)
+        else:
+            fx = lambda x, y: (t - y, r - x)
+
+        def box(x0, y0, x1, y1):
+            ax, ay = fx(x0, y0)
+            bx, by = fx(x1, y1)
+            return (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))
+
+        p = Page(i, w, h)
+        p.turn, p.geom = turn, (l, b, r, t)
+        seen = set()
+        for text, x0, y0, x1, y1, ox, oy, st, glue in words:
+            bx = box(x0, y0, x1, y1)
+            if bx[2] < 0 or bx[3] < 0 or bx[0] > w or bx[1] > h:
+                continue        # clipped off the page
+            # Fake bold / shadows draw the same word twice in (almost) the same place.
+            k = (text, round(bx[0] / 1.5), round(bx[1] / 1.5))
+            if k in seen:
+                continue
+            seen.add(k)
+            p.words.append(Word(text, *bx, fx(ox, oy)[1], st, glue))
+        p.side = [wd for wd in p.words if wd.style.angle is not None and (wd.style.angle - turn) % 2]
+        p.words = [wd for wd in p.words if wd.style.angle is None or wd.style.angle == turn]
+        self._graphics(raw, p, box)
+        self._roles(raw, p)
+        return p
+
+    def _words(self, page):
+        tp = page.get_textpage()
+        try:
+            return self._read_chars(tp.raw)
+        finally:
+            tp.close()
+
+    def _read_chars(self, tp):
+        n = R.FPDFText_CountChars(tp)
+        uni, getobj, loose = R.FPDFText_GetUnicode, R.FPDFText_GetTextObject, R.FPDFText_GetLooseCharBox
+        rect, mat = R.FS_RECTF(), R.FS_MATRIX()
+        ox, oy = C.c_double(), C.c_double()
+        prect = C.byref(rect)
+        styles, cache = {}, {}
+        out, angles = [], Counter()
+        cur, st, broke, obj_key = None, None, True, None
+        hi = 0
+        for i in range(n):
+            u = uni(tp, i)
+            if 0xD800 <= u < 0xDC00:
+                hi = u
+                continue
+            if 0xDC00 <= u < 0xE000:
+                u = 0x10000 + ((hi - 0xD800) << 10) + (u - 0xDC00) if hi else 0xFFFD
+                hi = 0
+            if u in (32, 9, 10, 13, 160, 0) or 0x2000 <= u <= 0x200B or u in (0x3000, 0xFEFF):
+                cur, broke = None, True
+                continue
+            if u == 2:          # PDFium's mark for a line-end hyphen
+                u = 45
+            elif u == 0xAD:
+                u = 45
+            obj = getobj(tp, i)
+            key = C.cast(obj, C.c_void_p).value
+            if key != obj_key:
+                obj_key = key
+                new = cache.get(key)
+                if new is None:
+                    new = cache[key] = self._style(tp, i, obj, mat, styles)
+                if new is not st:
+                    st = new
+                    if cur is not None:
+                        cur = None
+            if not loose(tp, i, prect):
+                continue
+            x0, y0, x1, y1 = rect.left, rect.bottom, rect.right, rect.top
+            if x0 > x1:
+                x0, x1 = x1, x0
+            if y0 > y1:
+                y0, y1 = y1, y0
+            ch = chr(u)
+            if cur is not None:
+                # gap measured along the writing direction
+                a = st.angle
+                if a == 0: gap, off = x0 - cur[3], abs(y0 - cur[2])
+                elif a == 1: gap, off = y0 - cur[4], abs(x0 - cur[1])
+                elif a == 2: gap, off = cur[1] - x1, abs(y0 - cur[2])
+                elif a == 3: gap, off = cur[2] - y1, abs(x0 - cur[1])
+                else: gap, off = 0, 0
+                s = st.size
+                if gap > .22 * s or gap < -.6 * s or off > .3 * s:
+                    cur, broke = None, broke or gap > .22 * s or off > .3 * s
+            if cur is None:
+                R.FPDFText_GetCharOrigin(tp, i, C.byref(ox), C.byref(oy))
+                cur = [ch, x0, y0, x1, y1, ox.value, oy.value, st, not broke]
+                out.append(cur)
+                broke = False
+            else:
+                cur[0] += ch
+                if x0 < cur[1]: cur[1] = x0
+                if y0 < cur[2]: cur[2] = y0
+                if x1 > cur[3]: cur[3] = x1
+                if y1 > cur[4]: cur[4] = y1
+            angles[st.angle] += 1
+
+        def turned(rot):
+            """Quarter turns to add to /Rotate so the dominant text direction is horizontal."""
+            known = {a: c for a, c in angles.items() if a is not None}
+            if not known:
+                return 0
+            best = max(known, key=known.get)
+            if best != rot and known[best] > 2 * known.get(rot, 0) and known[best] > 40:
+                return best - rot
+            return 0
+        return out, turned
+
+    def _style(self, tp, i, obj, mat, styles):
+        name, bold, italic = self._font(obj) if obj else ("", False, False)
+        size, angle = R.FPDFText_GetFontSize(tp, i), 0
+        if R.FPDFText_GetMatrix(tp, i, C.byref(mat)):
+            k = math.hypot(mat.c, mat.d)
+            size *= k or 1
+            deg = math.degrees(math.atan2(mat.b, mat.a)) % 360
+            q = round(deg / 90) % 4
+            angle = q if abs((deg - q * 90 + 180) % 360 - 180) < 3 else None
+            if abs(mat.c) > .15 * k and angle == 0:
+                italic = True       # synthetic slant
+        color = 0
+        r, g, b, a = C.c_uint(), C.c_uint(), C.c_uint(), C.c_uint()
+        if obj:
+            if R.FPDFPageObj_GetFillColor(obj, r, g, b, a):
+                color = r.value << 16 | g.value << 8 | b.value
+            if R.FPDFTextObj_GetTextRenderMode(obj) == 2:
+                bold = True
+        mcid = R.FPDFPageObj_GetMarkedContentID(obj) if obj else -1
+        size = round(size * 2) / 2 if size < 40 else round(size)
+        key = (size, bold, italic, color, name, angle, mcid)
+        s = styles.get(key)
+        if s is None:
+            s = styles[key] = Style(*key)
+        return s
+
+    # ---- graphics ------------------------------------------------------
+    def _graphics(self, raw, p, box):
+        objs = [0]
+        l, b, r, t = (C.c_float() for _ in range(4))
+        ident = (1, 0, 0, 1, 0, 0)
+        page_area = p.width * p.height
+
+        def bounds(o, m):
+            if not R.FPDFPageObj_GetBounds(o, l, b, r, t):
+                return None
+            pts = [(l.value, b.value), (r.value, b.value), (l.value, t.value), (r.value, t.value)]
+            if m != ident:
+                pts = [(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]) for x, y in pts]
+            xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+            return box(min(xs), min(ys), max(xs), max(ys))
+
+        def visit(count, get, holder, m, depth):
+            for k in range(count(holder)):
+                objs[0] += 1
+                if objs[0] > MAX_OBJECTS:
+                    return
+                o = get(holder, k)
+                kind = R.FPDFPageObj_GetType(o)
+                if kind == R.FPDF_PAGEOBJ_PATH:
+                    self._path(o, m, p, box, bounds, page_area)
+                elif kind == R.FPDF_PAGEOBJ_IMAGE:
+                    bb = bounds(o, m)
+                    if bb and bb[2] - bb[0] > 8 and bb[3] - bb[1] > 8:
+                        p.images.append(bb)
+                    elif bb:
+                        self._rule(p, bb)       # some producers draw rules as 1px images
+                elif kind == R.FPDF_PAGEOBJ_SHADING and self.want_ink:
+                    bb = bounds(o, m)
+                    if bb and (bb[2] - bb[0]) * (bb[3] - bb[1]) < .6 * page_area:
+                        p.ink.append(bb)
+                elif kind == R.FPDF_PAGEOBJ_FORM and depth < 6:
+                    fm = R.FS_MATRIX()
+                    m2 = m
+                    if R.FPDFPageObj_GetMatrix(o, C.byref(fm)):
+                        m2 = _mul((fm.a, fm.b, fm.c, fm.d, fm.e, fm.f), m)
+                    visit(R.FPDFFormObj_CountObjects, R.FPDFFormObj_GetObject, o, m2, depth + 1)
+
+        visit(R.FPDFPage_CountObjects, R.FPDFPage_GetObject, raw, ident, 0)
+
+    @staticmethod
+    def _rule(p, bb):
+        w, h = bb[2] - bb[0], bb[3] - bb[1]
+        if h <= 2.6 and w > 3 and w > 2 * h:
+            p.hrules.append(((bb[1] + bb[3]) / 2, bb[0], bb[2]))
+            return True
+        if w <= 2.6 and h > 3 and h > 2 * w:
+            p.vrules.append(((bb[0] + bb[2]) / 2, bb[1], bb[3]))
+            return True
+        return False
+
+    def _path(self, o, m, p, box, bounds, page_area):
+        fill, stroke = C.c_int(), C.c_int()
+        R.FPDFPath_GetDrawMode(o, fill, stroke)
+        if not fill.value and not stroke.value:
+            return
+        bb = bounds(o, m)
+        if not bb or bb[2] < 0 or bb[0] > p.width or bb[3] < 0 or bb[1] > p.height:
+            return
+        r, g, b, a = C.c_uint(), C.c_uint(), C.c_uint(), C.c_uint()
+        white = False
+        if (R.FPDFPageObj_GetStrokeColor if stroke.value else R.FPDFPageObj_GetFillColor)(o, r, g, b, a):
+            white = min(r.value, g.value, b.value) > 250 or a.value < 8
+        n = R.FPDFPath_CountSegments(o)
+        if self._thin(bb) and n <= 6:
+            if not white:
+                self._rule(p, bb)
+            return
+        if n > 400:
+            p.ink.append(bb)
+            return
+        # Segment points are in the path's own space; bounds are not.
+        om = R.FS_MATRIX()
+        if R.FPDFPageObj_GetMatrix(o, C.byref(om)):
+            m = _mul((om.a, om.b, om.c, om.d, om.e, om.f), m)
+        # Break the path into axis-aligned segments; anything else is drawing ink.
+        x, y = C.c_float(), C.c_float()
+        segs, curved, start, last = [], False, None, None
+        for k in range(n):
+            s = R.FPDFPath_GetPathSegment(o, k)
+            ty = R.FPDFPathSegment_GetType(s)
+            R.FPDFPathSegment_GetPoint(s, x, y)
+            X, Y = x.value, y.value
+            pt = (m[0] * X + m[2] * Y + m[4], m[1] * X + m[3] * Y + m[5])
+            if ty == R.FPDF_SEGMENT_MOVETO:
+                start = pt
+            elif ty == R.FPDF_SEGMENT_LINETO:
+                if last: segs.append((last, pt))
+            else:
+                curved = True
+            last = pt
+            if R.FPDFPathSegment_GetClose(s) and start and last != start:
+                segs.append((last, start))
+                last = start
+        straight = [box(*u, *v) for u, v in segs]
+        axis = not curved and all(q[2] - q[0] < .8 or q[3] - q[1] < .8 for q in straight)
+        if not axis:
+            if not white:
+                p.ink.append(bb)
+            return
+        if stroke.value and not white:
+            for q in straight:
+                self._rule(p, q)
+        elif fill.value and not white:
+            if len(straight) <= 5:
+                if (bb[2] - bb[0]) * (bb[3] - bb[1]) < .7 * page_area:
+                    p.fills.append(bb)
+            else:                       # several thin rectangles in one path
+                subs, cur = [], []
+                for q in straight:
+                    cur.append(q)
+                    if len(cur) == 4:
+                        subs.append((min(z[0] for z in cur), min(z[1] for z in cur),
+                                     max(z[2] for z in cur), max(z[3] for z in cur)))
+                        cur = []
+                for q in subs:
+                    if not self._rule(p, q):
+                        p.fills.append(q)
+
+    @staticmethod
+    def _thin(bb):
+        return bb[2] - bb[0] <= 2.6 or bb[3] - bb[1] <= 2.6
+
+    # ---- structure tree --------------------------------------------------
+    def _roles(self, raw, p):
+        """Map marked-content ids to H1..H6 where the authoring tool tagged them."""
+        tree = R.FPDF_StructTree_GetForPage(raw)
+        if not tree:
+            return
+        try:
+            budget = [20000]
+
+            def visit(el, role, depth):
+                budget[0] -= 1
+                if not el or depth > 40 or budget[0] < 0:
+                    return
+                ty = _utf16(R.FPDF_StructElement_GetType, el)
+                if re.fullmatch(r"H[1-6]?|Title", ty):
+                    role = ty
+                if role:
+                    for k in range(R.FPDF_StructElement_GetMarkedContentIdCount(el)):
+                        mc = R.FPDF_StructElement_GetMarkedContentIdAtIndex(el, k)
+                        if mc >= 0:
+                            p.roles[mc] = role
+                for k in range(R.FPDF_StructElement_CountChildren(el)):
+                    ch = R.FPDF_StructElement_GetChildAtIndex(el, k)
+                    if ch:
+                        visit(ch, role, depth + 1)
+            for k in range(R.FPDF_StructTree_CountChildren(tree)):
+                visit(R.FPDF_StructTree_GetChildAtIndex(tree, k), None, 0)
+        finally:
+            R.FPDF_StructTree_Close(tree)
+
+
+def bookmarks(doc) -> list:
+    """[(level from 1, title, page index or None)]"""
+    out = []
+    try:
+        for bm in doc.get_toc(max_depth=12):
+            title = " ".join((bm.get_title() or "").split())
+            try:
+                dest = bm.get_dest()
+                page = dest.get_index() if dest else None
+            except Exception:
+                page = None
+            if title:
+                out.append((bm.level + 1, title, page))
+    except Exception:
+        pass
+    return out
+
+
+def join_words(words) -> str:
+    """Words of one line, in x order -> text, with superscripts marked."""
+    parts = []
+    prev = None
+    for w in words:
+        t = SUP_ON + w.text + SUP_OFF if w.sup else w.text
+        if prev is not None and not (w.glue and w.x0 - prev.x1 < .22 * w.style.size) and not (
+                w.x0 - prev.x1 < .08 * min(w.style.size, prev.style.size) and (w.sup != prev.sup or w.glue)):
+            parts.append(" ")
+        parts.append(t)
+        prev = w
+    return "".join(parts).replace(SUP_OFF + SUP_ON, "").replace(SUP_OFF + " " + SUP_ON, " ")

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "document-parser"
+version = "0.1.0"
+description = "Fast, low-memory PDF and Word parser that recovers section hierarchy, tables and figures without ML models."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["pypdfium2>=5.0"]
+
+[project.optional-dependencies]
+dev = ["pytest", "python-docx"]
+
+[project.scripts]
+document-parser = "document_parser.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,282 @@
+"""Words -> lines -> columns. Also finds running headers and footers."""
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+
+from .extract import join_words
+
+
+class Line:
+    __slots__ = ("words", "x0", "y0", "x1", "y1", "base", "size", "bold", "italic", "color",
+                 "underline", "text", "page", "hyphen", "role", "col")
+
+    def __init__(self, words, page):
+        self.words, self.page = words, page
+        self.x0 = words[0].x0
+        self.x1 = max(w.x1 for w in words)
+        main = [w for w in words if not w.sup] or words
+        n = Counter()
+        bold = ital = tot = 0
+        for w in main:
+            k = len(w.text)
+            n[(w.style.size, w.style.color, w.base)] += k
+            tot += k
+            bold += k * w.style.bold
+            ital += k * w.style.italic
+        (self.size, self.color, self.base), _ = n.most_common(1)[0]
+        self.y0 = self.base - .8 * self.size
+        self.y1 = self.base + .22 * self.size
+        self.bold, self.italic = bold > .85 * tot, ital > .85 * tot
+        self.underline = False
+        self.text = join_words(words)
+        self.hyphen = words[-1].text.endswith("-")
+        self.role = None
+        self.col = 0
+
+    def __repr__(self):
+        return f"L(p{self.page} {self.x0:.0f},{self.y0:.0f} s{self.size} {self.text[:50]!r})"
+
+
+def rows_of(words) -> list:
+    """Group words that share a baseline; attaches super/subscripts to the row they belong to."""
+    if not words:
+        return []
+    words = sorted(words, key=lambda w: (w.base, w.x0))
+    rows, cur = [], [words[0]]
+    for w in words[1:]:
+        if w.base - cur[-1].base <= .18 * max(w.style.size, 4):
+            cur.append(w)
+        else:
+            rows.append(cur)
+            cur = [w]
+    rows.append(cur)
+    out = []
+    for r in rows:
+        r.sort(key=lambda w: w.x0)
+        out.append(r)
+    # Fold small raised/lowered fragments into the neighbouring row they touch.
+    merged = [False] * len(out)
+    for i, r in enumerate(out):
+        size = max(w.style.size for w in r)
+        for j in (i + 1, i - 1, i + 2):
+            if not 0 <= j < len(out) or merged[j]:
+                continue
+            q = out[j]
+            keep = []
+            for w in r:
+                host = None
+                for h in q:
+                    if h.sup and abs(w.base - h.base) < .12 * h.style.size and -.35 * h.style.size < w.x0 - h.x1 < .2 * h.style.size:
+                        host = h               # second glyph of an exponent such as −6
+                        break
+                    if h.style.size > 1.15 * w.style.size and abs(w.base - h.base) < .6 * h.style.size \
+                            and -.35 * h.style.size < w.x0 - h.x1 < .35 * h.style.size:
+                        host = h
+                        break
+                if host is None:
+                    # word following an already attached superscript, or preceding its host (e.g. "aText")
+                    host = next((h for h in q if h.style.size > 1.15 * w.style.size and
+                                 abs(w.base - h.base) < .6 * h.style.size and
+                                 -.3 * h.style.size < h.x0 - w.x1 < .35 * h.style.size), None)
+                if host is not None:
+                    w.sup = host.sup or w.base < host.base - .1 * host.style.size
+                    q.append(w)
+                else:
+                    keep.append(w)
+            if len(keep) != len(r):
+                q.sort(key=lambda w: w.x0)
+                r[:] = keep
+            if not r:
+                merged[i] = True
+                break
+    return [r for r in out if r]
+
+
+def find_gutters(rows, x0, x1, min_gap=7.0) -> list:
+    """x positions of column gutters shared by the prose rows of a region."""
+    width = x1 - x0
+    if width < 200 or len(rows) < 6:
+        return []
+    n = int(width) + 2
+    # Columns need not share baselines, so count rows on each side of x separately.
+    left, right, cross = [0] * n, [0] * n, [0] * n
+    for r in rows:
+        segs = []
+        for w in r:
+            if segs and w.x0 - segs[-1][1] < min_gap:
+                segs[-1][1] = max(segs[-1][1], w.x1)
+            else:
+                segs.append([w.x0, w.x1])
+        for a, b in segs:
+            for x in range(max(0, int(a - x0)), min(n, int(b - x0) + 1)):
+                cross[x] += 1
+        for x in range(min(n, int(segs[0][1] - x0) + 1), n):
+            left[x] += 1
+        for x in range(0, max(0, min(n, int(segs[-1][0] - x0)))):
+            right[x] += 1
+    gap = [min(a, b) for a, b in zip(left, right)]
+    lo, hi = int(.18 * width), int(.82 * width)
+    best = []
+    x = lo
+    while x < hi:
+        # a gutter is a run where many rows have text on both sides and few cross it
+        def ok(x):
+            return cross[x] <= .45 * gap[x] and gap[x] >= 5
+        if ok(x):
+            s = x
+            while x < hi and ok(x):
+                x += 1
+            if x - s >= min_gap - 3:
+                m = max(range(s, x), key=lambda k: (gap[k] - cross[k], -abs(k - (s + x) / 2)))
+                run = [k for k in range(s, x) if gap[k] - cross[k] == gap[m] - cross[m]]
+                best.append(x0 + run[len(run) // 2] + .5)
+        x += 1
+    out = []
+    edges = [x0] + best + [x1]
+    for i, g in enumerate(best):
+        # Both sides must read like prose, not like a label column plus values.
+        L = [sum(w.x1 - w.x0 for w in r if w.x1 <= g and w.x0 >= edges[i] - 1) for r in rows]
+        Rr = [sum(w.x1 - w.x0 for w in r if w.x0 >= g and w.x1 <= edges[i + 2] + 1) for r in rows]
+        for side, w in ((L, g - edges[i]), (Rr, edges[i + 2] - g)):
+            full = sum(1 for v in side if v > .62 * w)
+            some = sum(1 for v in side if v > 0)
+            if full < 4 or full < .35 * some:
+                break
+        else:
+            out.append(g)
+    return out
+
+
+def split_row(row, gutters, gap_em=1.6) -> list:
+    """Cut a row at gutters (where nothing crosses them) and at large gaps."""
+    segs, cur = [], [row[0]]
+    for a, b in zip(row, row[1:]):
+        g = b.x0 - max(w.x1 for w in cur)
+        size = max(a.style.size, b.style.size)
+        at_gutter = any(a.x1 <= x + 1.5 and b.x0 >= x - 1.5 for x in gutters) and g > .28 * size
+        if at_gutter or (g > max(gap_em * size, 14) and not _marker(cur)):
+            segs.append(cur)
+            cur = [b]
+        else:
+            cur.append(b)
+    segs.append(cur)
+    return segs
+
+
+BULLET = re.compile(r"^([•‣◦●○■□▪▫◆◇➢➤►✓❖–—\-*·\uf0b7\uf0a7\uf0d8\uf0a8\uf02d]|o)$")
+NUM_MARK = re.compile(r"^(\(?(\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)]|\(\d{1,3}\)|(\d{1,3}|[A-Z])(\.\d{1,3})+\.?|\d{1,2}|[A-Z])$")
+
+
+def _marker(words):
+    """Is this just a bullet or a number, with the text set off by a tab?"""
+    if len(words) == 1:
+        return bool(BULLET.match(words[0].text) or NUM_MARK.match(words[0].text))
+    return len(words) == 2 and words[0].text.lower() in ("section", "appendix", "chapter", "part", "annex", "table", "figure")
+
+
+def page_lines(page, words) -> tuple:
+    """Lines of the page's free text in reading order, with column indexes set."""
+    rows = rows_of(words)
+    if not rows:
+        return [], []
+    x0 = min(w.x0 for w in words)
+    x1 = max(w.x1 for w in words)
+    gutters = find_gutters(rows, x0, x1)
+    segs = [Line(s, page.index) for r in rows for s in split_row(r, gutters)]
+    if not gutters:
+        segs.sort(key=lambda s: (round(s.base), s.x0))
+        return segs, gutters
+    # Lines that cross a gutter split the page into bands; inside a band, read column by column.
+    out, band = [], []
+
+    def flush():
+        band.sort(key=lambda s: (s.col, s.base, s.x0))
+        out.extend(band)
+        band.clear()
+    for s in sorted(segs, key=lambda s: (s.base, s.x0)):
+        spans = [g for g in gutters if s.x0 < g - 3 and s.x1 > g + 3]
+        if spans:
+            flush()
+            s.col = -1
+            out.append(s)
+        else:
+            s.col = sum(1 for g in gutters if s.x0 >= g - 3)
+            band.append(s)
+    flush()
+    return out, gutters
+
+
+# ---- running headers and footers ---------------------------------------------
+
+def _norm(t):
+    t = re.sub(r"\d+", "#", t.lower())
+    t = re.sub(r"\b[ivxl]+\b", "#", t)
+    return re.sub(r"\W+", "", t.replace("#", "0"))
+
+
+def strip_furniture(pages, grids) -> int:
+    """Remove repeating page headers/footers in place; returns how many words went.
+
+    A line is furniture if the same text (numbers masked) sits at the same height
+    on many pages and nothing but furniture lies between it and the page edge.
+    A table's repeated header row also looks like that, so rows inside a ruled
+    grid only count when the whole grid repeats.
+    """
+    n = len(pages)
+    if n < 2:
+        return 0
+    rows = []
+    seen = defaultdict(set)
+    for p in pages:
+        rs = [(r, min(w.y0 for w in r), max(w.y1 for w in r), _norm("".join(w.text for w in r))) for r in rows_of(p.words)]
+        rows.append(rs)
+        for r, y0, y1, t in rs:
+            yb = r[0].base
+            top = yb < .22 * p.height
+            if top or yb > .8 * p.height:
+                key = (t, top, round((yb if top else p.height - yb) / 4))
+                for d in (-1, 0, 1):
+                    seen[key[0], key[1], key[2] + d].add(p.index)
+    need = max(2, min(3, n)) if n < 12 else max(3, min(12, int(.06 * n)))
+    removed = 0
+
+    def repeated(p, r, t, top):
+        yb = r[0].base
+        k = (t, top, round((yb if top else p.height - yb) / 4))
+        pgs = seen.get(k, ())
+        if len(pgs) < need:
+            return False
+        # a table running over a few pages repeats densely but locally
+        lo, hi = max(0, p.index - 12), min(n, p.index + 13)
+        near = sum(1 for q in range(lo, hi) if q in pgs)
+        return near >= .3 * (hi - lo) or len(pgs) >= .5 * n
+
+    for p, rs, gs in zip(pages, rows, grids):
+        drop = set()
+        for top in (True, False):
+            hit_grid = set()
+            order = rs if top else rs[::-1]
+            for k, (r, y0, y1, t) in enumerate(order):
+                yb = r[0].base
+                if not (yb < .22 * p.height if top else yb > .8 * p.height):
+                    break
+                edge = yb < .1 * p.height if top else yb > .9 * p.height
+                page_no = edge and re.fullmatch(r"(page)?0(of0)?|0", t) and len(r) <= 5
+                if not page_no and not repeated(p, r, t, top):
+                    # one odd line (a date, a section name) between furniture lines is still furniture
+                    nxt = order[k + 1] if k + 1 < len(order) else None
+                    if not (edge and nxt and repeated(p, nxt[0], nxt[3], top)):
+                        break
+                g = next((i for i, g in enumerate(gs) if g[0] - 2 < r[0].x0 < g[2] + 2 and g[1] - 2 < yb < g[3] + 2), None)
+                if g is not None:
+                    if g not in hit_grid:
+                        inside = [q for q in rs if gs[g][1] - 2 < q[0][0].base < gs[g][3] + 2]
+                        if not all(repeated(p, q[0], q[3], top) or re.fullmatch(r"\D*0?\D*", q[3]) and len(q[3]) < 4 for q in inside):
+                            break
+                        hit_grid.add(g)
+                drop.update(map(id, r))
+        if drop:
+            removed += len(drop)
+            p.words = [w for w in p.words if id(w) not in drop]
+    return removed

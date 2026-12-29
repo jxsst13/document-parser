@@ -1,0 +1,114 @@
+"""Document -> Markdown / plain dict."""
+from __future__ import annotations
+
+import html
+import os
+import re
+
+from .model import SUP_OFF, SUP_ON, Table
+
+
+def _md(s):
+    s = re.sub(r"<(?=[A-Za-z/!?])", r"\\<", s)
+    s = re.sub(r"(?<![\w*])\*|\*(?![\w*])", r"\\*", s)
+    return s.replace(SUP_ON, "<sup>").replace(SUP_OFF, "</sup>")
+
+
+def _html(s):
+    return html.escape(s, quote=False).replace(SUP_ON, "<sup>").replace(SUP_OFF, "</sup>")
+
+
+def table_markdown(t: Table, style="auto") -> str:
+    """'pipe' repeats merged cells' text; 'html' keeps rowspan/colspan; 'auto' picks html only when needed."""
+    if style == "html" or style == "auto" and t.has_spans:
+        rows = [[] for _ in range(t.n_rows)]
+        for c in sorted(t.cells, key=lambda c: (c.row, c.col)):
+            tag = "th" if c.row < t.header_rows else "td"
+            span = (f' rowspan="{c.rowspan}"' if c.rowspan > 1 else "") + (f' colspan="{c.colspan}"' if c.colspan > 1 else "")
+            rows[c.row].append(f"<{tag}{span}>{_html(c.raw)}</{tag}>")
+        return "<table>\n" + "\n".join("<tr>" + "".join(r) + "</tr>" for r in rows) + "\n</table>"
+    g = [[""] * t.n_cols for _ in range(t.n_rows)]
+    for c in t.cells:
+        for i in range(c.row, min(c.row + c.rowspan, t.n_rows)):
+            for j in range(c.col, min(c.col + c.colspan, t.n_cols)):
+                g[i][j] = _md(c.raw).replace("|", "\\|").replace("\n", "<br>")
+    # Markdown has a single header row: fold deeper headers into it.
+    h = max(1, min(t.header_rows, t.n_rows))
+    head = []
+    for j in range(t.n_cols):
+        parts = []
+        for i in range(h):
+            if g[i][j] and g[i][j] not in parts:
+                parts.append(g[i][j])
+        head.append(" / ".join(parts))
+    line = lambda r: "| " + " | ".join(r) + " |"
+    return "\n".join([line(head), "|" + " --- |" * t.n_cols] + [line(r) for r in g[h:]])
+
+
+def to_markdown(doc, tables="auto", page_markers=False, base_level=1, include_title=True) -> str:
+    """Markdown with real heading depth; sections deeper than 6 are clamped to ######."""
+    out, page = [], 0
+    if doc.title and include_title:
+        out.append(f"**{_md(doc.title)}**")
+
+    def mark(p):
+        nonlocal page
+        if page_markers and p != page:
+            page = p
+            out.append(f"<!-- page {p} -->")
+    for s in doc.root.walk():
+        if s.level:
+            mark(s.page)
+            out.append("#" * min(6, s.level + base_level - 1) + " " + _md(s.title))
+        prev = None
+        for b in s.blocks:
+            mark(b.page)
+            if b.kind == "paragraph":
+                t = _md(b.raw)
+                if re.match(r"^(#|\d+[.)] |[-+>] )", t):
+                    t = re.sub(r"^(\d+)([.)])", r"\1\\\2", t) if t[0].isdigit() else "\\" + t
+                out.append(t)
+            elif b.kind == "list_item":
+                num = re.match(r"^(\d+)[.)]$", b.marker)
+                mk = b.marker if num else "-"
+                lead = "" if num or b.marker == "-" else _md(b.marker) + " "
+                item = "    " * b.depth + mk + " " + lead + _md(b.raw)
+                if prev is not None and prev.kind == "list_item" and out:
+                    out[-1] += "\n" + item
+                else:
+                    out.append(item)
+            elif b.kind == "table":
+                if b.caption:
+                    out.append(f"**{_md(b.caption)}**")
+                out.append(table_markdown(b, tables))
+            elif b.kind == "figure":
+                cap = _md(b.caption or "Figure")
+                alt = cap.replace("[", "\\[").replace("]", "\\]")
+                out.append(f"![{alt}]({b.path.replace(os.sep, '/')})" if b.path else f"*[{alt}]*")
+            prev = b
+    return "\n\n".join(out) + "\n"
+
+
+def to_dict(doc) -> dict:
+    """JSON-ready tree."""
+    def block(b):
+        d = {"type": b.kind, "page": b.page, "bbox": [round(v, 1) for v in b.bbox] if b.bbox else None}
+        if b.kind in ("paragraph", "list_item"):
+            d["text"] = b.text
+            if b.kind == "list_item":
+                d.update(marker=b.marker, depth=b.depth)
+        elif b.kind == "table":
+            d.update(caption=b.caption, pages=b.pages, n_rows=b.n_rows, n_cols=b.n_cols, header_rows=b.header_rows,
+                     cells=[{"row": c.row, "col": c.col, "rowspan": c.rowspan, "colspan": c.colspan, "text": c.text}
+                            for c in sorted(b.cells, key=lambda c: (c.row, c.col))])
+        else:
+            d.update(caption=b.caption, text=b.text, path=b.path)
+        return d
+
+    def section(s):
+        return {"title": s.title, "level": s.level, "page": s.page, "level_source": s.source,
+                "confidence": s.confidence, "blocks": [block(b) for b in s.blocks],
+                "children": [section(c) for c in s.children]}
+    r = section(doc.root)
+    return {"title": doc.title, "n_pages": doc.n_pages, "warnings": doc.warnings,
+            "preamble": r["blocks"], "sections": r["children"]}
