@@ -12,7 +12,7 @@ from .extract import Extractor, bookmarks, join_words
 from .headings import CAPTION, TocEntry, find_headings, norm, read_toc
 from .layout import BULLET, Line, page_lines, rows_of, strip_furniture, strip_line_numbers
 from .model import Document, Figure, ListItem, Paragraph, Section, Table, plain
-from .tables import aligned_regions, can_stitch, from_lattice, lattices, ruled_regions, stitch
+from .tables import aligned_regions, can_stitch, flatten, from_lattice, lattices, ruled_regions, stitch
 
 LIST = re.compile(r"^(\(?(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)]|\(\d{1,3}\))$")
 
@@ -165,13 +165,26 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
     for p, ls in zip(pages, lats):
         words, slots, taken = p.words, [], []
         drawings = F.drawings(p, ls) + _captioned_figures(p, ls)
-        for lat in ls:
-            if any(F.contains(d, lat.bbox) for d in drawings) or any(F.contains(t, lat.bbox) for t in taken):
-                continue
-            t, inside = from_lattice(lat, words, hy.vocab, p.side, p.turn, bool(p.black))
+        ls = [lat for lat in ls if not any(F.contains(d, lat.bbox) for d in drawings)]
+        area = lambda b: (b[2] - b[0]) * (b[3] - b[1])
+        nested = {}                         # outer bbox -> [(inner bbox, text)]
+        for lat in sorted(ls, key=lambda q: area(q.bbox)):
+            holes = nested.get(lat.bbox, ())
+            t, inside = from_lattice(lat, words, hy.vocab, p.side, p.turn, bool(p.black), holes)
             if t is None:
                 continue
+            outer = [q for q in ls if q is not lat and F.contains(q.bbox, lat.bbox, 1) and area(q.bbox) > 1.15 * area(lat.bbox)
+                     and len(q.h) + len(q.v) > 4]
             ids = set(map(id, inside))
+            if outer:
+                host = min(outer, key=lambda q: area(q.bbox))
+                # only a table proper is worth nesting, and only in something that is itself a table
+                if t.n_rows > 1 and t.n_cols > 1 and from_lattice(host, words, None)[0] is not None:
+                    nested.setdefault(host.bbox, []).append((lat.bbox, flatten(t)))
+                    words = [w for w in words if id(w) not in ids]
+                    continue
+            if any(F.contains(q, lat.bbox) for q in taken):
+                continue
             words = [w for w in words if id(w) not in ids]
             taken.append(t.bbox)
             slots.append(t)

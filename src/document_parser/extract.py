@@ -13,12 +13,11 @@ from collections import Counter
 import pypdfium2 as pdfium
 import pypdfium2.raw as R
 
+from . import symbols
 from .model import SUP_OFF, SUP_ON
 
 BOLD = re.compile(r"bold|black|heavy|semibold|demi|[-,]bd|medi(?!um)|cmbx", re.I)
 ITALIC = re.compile(r"ital|obli|[-,]it\b|cmti", re.I)
-# Letters that, set alone in a symbol font, are list bullets
-SYMBOL_BULLET = {"x": "•", "y": "•", "z": "•", "\xb7": "•", "\xa7": "•", "\x83": "•", "\xd8": "•", "\xfc": "✓"}
 MAX_OBJECTS = 40000      # per page; beyond this the page is a plot, not a layout
 
 
@@ -28,7 +27,7 @@ class Style:
     def __init__(self, size, bold, italic, color, font, angle, mcid):
         self.size, self.bold, self.italic, self.color = size, bold, italic, color
         self.font, self.angle, self.mcid = font, angle, mcid
-        self.symbol = bool(re.search(r"symbol|wingding|dingbat", font, re.I))
+        self.symbol = symbols.kind(font)
 
 
 class Word:
@@ -155,7 +154,9 @@ class Extractor:
         finally:
             tp.close()
 
-    def _read_chars(self, tp):
+    def _read_chars(self, tp, shifted=None):
+        shifted = set() if shifted is None else shifted
+        raw_font = ""
         n = R.FPDFText_CountChars(tp)
         uni, getobj, loose = R.FPDFText_GetUnicode, R.FPDFText_GetTextObject, R.FPDFText_GetLooseCharBox
         rect, mat = R.FS_RECTF(), R.FS_MATRIX()
@@ -180,7 +181,21 @@ class Extractor:
                 u = 45
             elif u == 0xAD:
                 u = 45
+            elif u < 32:
+                # Raw glyph ids of a font without a Unicode map; TrueType puts "!" at 4, i.e. ASCII - 29.
+                raw_font = self._font(getobj(tp, i))[0]
+                if u == 3:
+                    if raw_font not in shifted:
+                        shifted.add(raw_font)
+                        return self._read_chars(tp, shifted)
+                    cur, broke = None, True
+                    continue
+                u += 29
+                raw_font = None
             obj = getobj(tp, i)
+            if shifted and u < 98 and raw_font is not None and self._font(obj)[0] in shifted:
+                u += 29
+            raw_font = ""
             key = C.cast(obj, C.c_void_p).value
             if key != obj_key:
                 obj_key = key
@@ -199,8 +214,13 @@ class Extractor:
             if y0 > y1:
                 y0, y1 = y1, y0
             ch = chr(u)
-            if st.symbol and u < 0x100:          # Symbol/Wingdings glyphs that lost their Unicode mapping
-                ch = SYMBOL_BULLET.get(ch, ch)
+            if st.symbol is not None or 0xF000 <= u <= 0xF0FF:
+                got = symbols.translate(u, st.symbol)
+                if ch in "xyz" and out and (cur is None):
+                    got = "•"                   # subset fonts renumber glyphs; a lone x, y or z is the bullet
+                if got == "":
+                    continue
+                ch = got or ch
             if cur is not None:
                 # gap measured along the writing direction
                 a = st.angle

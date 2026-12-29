@@ -14,6 +14,7 @@ import zipfile
 from collections import Counter
 from xml.etree import ElementTree as ET
 
+from . import symbols
 from .headings import CAPTION, CONTENTS, find_headings
 from .layout import BULLET
 from .model import SUP_OFF, SUP_ON, Cell, Document, Figure, ListItem, Paragraph, Section, Table, plain
@@ -285,7 +286,7 @@ class _Reader:
                     buf.append("-")
                 elif t == W + "sym":
                     c = _int_hex(x.get(W + "char"))
-                    buf.append(SYMBOLS.get(c & 0xFF, "") if c else "")
+                    buf.append(symbols.translate(c, symbols.kind(x.get(W + "font") or "")) or (chr(c) if 32 <= c < 0xE000 else ""))
                 elif t == W + "lastRenderedPageBreak":
                     self.page += 1
                 elif t in (W + "footnoteReference", W + "endnoteReference"):
@@ -488,11 +489,6 @@ def _int_hex(v):
         return int(v, 16)
     except (TypeError, ValueError):
         return 0
-
-
-# Wingdings/Symbol code points that carry meaning in forms and schedules of activities
-SYMBOLS = {0xB7: "•", 0xA7: "•", 0xA8: "☐", 0x6F: "☐", 0xFC: "✓", 0xFE: "☑", 0xFD: "☒", 0xFB: "✗", 0xE0: "→", 0xB3: "≥", 0xA3: "≤",
-           0xB1: "±", 0xB0: "°", 0x6D: "μ", 0x61: "α", 0x62: "β", 0x67: "γ", 0x44: "Δ", 0xB4: "×"}
 
 
 def parse_docx(source, images="reference", image_dir=None, **unsupported) -> Document:

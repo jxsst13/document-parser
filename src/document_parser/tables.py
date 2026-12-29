@@ -187,12 +187,12 @@ def _split_damaged(rects, bucket, tilted, xs):
     return nr, nb, nt
 
 
-def from_lattice(lat, words, vocab=None, side=(), turn=0, damaged=False):
+def from_lattice(lat, words, vocab=None, side=(), turn=0, damaged=False, insets=()):
     """Ruled grid -> Table, or None when the drawing is not a table."""
     x0, y0, x1, y1 = lat.bbox
     hit = lambda w: x0 - 2 <= (w.x0 + w.x1) / 2 <= x1 + 2 and y0 - 2 <= (w.y0 + w.y1) / 2 <= y1 + 2
     inside, side = [w for w in words if hit(w)], [w for w in side if hit(w)]
-    if not inside:
+    if not inside and not insets:
         return None, []
     xs = _snap([r[0] for r in lat.v] + [x0, x1], 3)
     ys = _snap([r[0] for r in lat.h] + [y0, y1], 2.5)
@@ -270,6 +270,14 @@ def from_lattice(lat, words, vocab=None, side=(), turn=0, damaged=False):
                 t.bbox = tuple(lat.bbox)
                 return t, inside
     cells = [Cell(i, j, _cell_text(b, vocab, q, turn), r, c) for (i, j, r, c), b, q in zip(rects, bucket, tilted)]
+    placed = 0
+    for bb, text in insets:                   # tables drawn inside a cell
+        cx, cy = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
+        for c in cells:
+            if xs[c.col] <= cx <= xs[c.col + c.colspan] and ys[c.row] <= cy <= ys[c.row + c.rowspan]:
+                c.raw = (c.raw + " " + text).strip()
+                placed += 1
+                break
     filled = sum(1 for c in cells if c.raw)
     if filled < 2 or filled < .12 * len(cells) and len(cells) > 12:
         return None, inside
@@ -277,7 +285,7 @@ def from_lattice(lat, words, vocab=None, side=(), turn=0, damaged=False):
     t = _tidy(cells, nr, nc, xs, ys, bold)
     if t is None or t.n_rows * t.n_cols < 2 or (t.n_rows == 1 and t.n_cols == 1):
         return None, inside
-    if t.n_cols < 2:
+    if t.n_cols < 2 and not placed:
         return None, inside            # a boxed paragraph
     t.bbox = tuple(lat.bbox)
     t.method = "ruled"
@@ -741,3 +749,11 @@ def stitch(a, b):
     a.n_rows = n + b.n_rows - skip
     a.pages += b.pages
     a.regions += b.regions
+
+
+def flatten(t):
+    """One-line form of a nested table: cells split by |, rows by ;"""
+    rows = {}
+    for c in sorted(t.cells, key=lambda c: (c.row, c.col)):
+        rows.setdefault(c.row, []).append(c.raw)
+    return "; ".join(" | ".join(r) for r in rows.values() if any(r))
