@@ -20,7 +20,7 @@ def parse(source, **options) -> Document:
     Word options: images, image_dir.
 
     Safe to call from several threads, but PDFs are then parsed one after the other because PDFium
-    is not thread-safe. Use parse_many() to parse in parallel and to contain broken files.
+    is not thread-safe, and nothing limits how long a hostile file may take. Use parse_many() to parse in parallel and to contain broken files.
     """
     if isinstance(source, (bytes, bytearray)):
         head = bytes(source[:1024])

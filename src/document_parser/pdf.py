@@ -9,11 +9,11 @@ from collections import Counter, defaultdict
 import pypdfium2 as pdfium
 
 from . import figures as F
-from .extract import Extractor, bookmarks, join_words
+from .extract import MAX_CHARS, Extractor, bookmarks, join_words
 from .headings import CAPTION, TocEntry, find_headings, norm, read_toc
-from .layout import BULLET, Line, page_lines, rows_of, strip_furniture, strip_line_numbers
+from .layout import BULLET, PLAIN, Line, page_lines, rows_of, strip_furniture, strip_line_numbers
 from .model import Document, Figure, ListItem, Paragraph, Section, Table, plain
-from .tables import aligned_regions, can_stitch, flatten, from_lattice, lattices, ruled_regions, stitch
+from .tables import aligned_regions, can_stitch, flatten, from_lattice, lattices, ruled_regions, stitch, _sideways
 
 LIST = re.compile(r"^(\(?(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)]|\(\d{1,3}\))$")
 
@@ -100,6 +100,10 @@ def _captioned_figures(page, lats):
     return out
 
 
+PREFIX = frozenset("anti non co pre post self well low high long short once twice multi semi sub intra inter re follow end all "
+                   "one two three four six open double single cross".split())
+
+
 class Hyphens:
     """Decides 'treat-|ment' vs 'long-|term' from the document's own vocabulary."""
     def __init__(self, pages):
@@ -116,8 +120,9 @@ class Hyphens:
         if not left or not right or not b[0].islower():
             return a + b
         x, y = left.group(1).lower(), right.group(1).lower()
-        if self.vocab[x + "-" + y] > self.vocab[x + y]:
-            return a + b
+        whole, hyphened = self.vocab[x + y], self.vocab[x + "-" + y]
+        if hyphened > whole or not whole and (x in PREFIX or self.vocab[x] and self.vocab[y]):
+            return a + b                # "low-|dose": two words the document also uses on their own
         return a[:-1] + b
 
 
@@ -156,7 +161,9 @@ def parse_pdf(source, password=None, images="reference", image_dir=None, image_d
 
 def _parse(doc, images, image_dir, dpi, keep_headers, only):
     ex = Extractor(doc)
-    wanted = range(len(doc)) if only is None else [i - 1 for i in only if 1 <= i <= len(doc)]
+    wanted = range(len(doc)) if only is None else sorted({i - 1 for i in only if 1 <= i <= len(doc)})
+    if only is not None and not wanted:
+        raise ValueError(f"none of the requested pages exist; the file has pages 1 to {len(doc)}")
     pages = [ex.page(i) for i in wanted]
     warnings = []
     blank = [p.index + 1 for p in pages if not p.words and p.images]
@@ -165,6 +172,9 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
     black = [p.index + 1 for p in pages if p.black]
     if black:
         warnings.append(f"Blacked-out areas on page(s) {_ranges(black)}; any text beneath them was left out.")
+    long = [p.index + 1 for p in pages if p.clipped]
+    if long:
+        warnings.append(f"Page(s) {_ranges(long)} hold more than {MAX_CHARS} characters; the rest of the text on them was left out.")
     odd = [p.index + 1 for p in pages if len(ODD.findall(t := "".join(w.text for w in p.words))) > max(15, .02 * len(t))]
     if odd:
         warnings.append(f"Unreadable characters on page(s) {_ranges(odd)}: a font in the file maps its letters to the "
@@ -178,7 +188,7 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
     hy = Hyphens(pages)
 
     # -- per page: tables, figures, lines
-    lines_by_page = []
+    lines_by_page, stray = [], []
     for p, ls in zip(pages, lats):
         words, slots, taken = p.words, [], []
         drawings = F.drawings(p, ls) + _captioned_figures(p, ls)
@@ -207,18 +217,22 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
             slots.append(t)
         figs = F.figures(p, drawings, taken)
         for bb in figs:
-            ids, label = set(), []
-            for r in rows_of([w for w in words if F.inside(w, bb)]):
-                ids.update(map(id, r))
-                label.append(join_words(r))
-            words = [w for w in words if id(w) not in ids]
+            over = rows_of([w for w in words if F.inside(w, bb)])
+            label = []
+            if not F.is_prose(over):
+                ids = {id(w) for r in over for w in r}
+                words = [w for w in words if id(w) not in ids]
+                label = [join_words(r) for r in over]
             if images != "ignore":
                 slots.append(Figure(p.index + 1, bb, text=plain("\n".join(label))))
+            elif label:                              # the picture is unwanted, what it says is not lost
+                slots.append(Paragraph(p.index + 1, bb, "Text in figure: " + "; ".join(label)))
         for t, ws in ruled_regions(p, words, taken + figs):
             ids = set(map(id, ws))
             words = [w for w in words if id(w) not in ids]
             taken.append(t.bbox)
             slots.append(t)
+        stray += [(p, t) for t in _turned_text(p, taken)]
         rows = rows_of(words)
         if rows:
             from .layout import find_gutters
@@ -237,8 +251,14 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
             for l in ordered:
                 l.role = p.roles.get(l.words[0].style.mcid)
         lines_by_page.append(_place(ordered, [Slot(t, p.index) for t in slots], gutters))
-        p.words = None if images != "extract" else []
+        p.words = p.side = p.flipped = None if images != "extract" else []
         p.hrules = p.vrules = p.fills = p.ink = ()
+
+    # Text at another angle: once per wording, unless it is a mark repeated in the margins.
+    often = Counter(t for _, t in stray)
+    for p, t in stray:
+        if often[t] < 3 or often[t] < .2 * len(pages):
+            lines_by_page[pages.index(p)].append(Slot(Paragraph(p.index + 1, (0, p.height, p.width, p.height), t), p.index))
 
     # -- body style
     chars = Counter()
@@ -283,6 +303,17 @@ def _ranges(ns):
             out.append(f"{a}-{x}" if a != x else str(x))
             a = y
     return ", ".join(out)
+
+
+def _turned_text(p, taken):
+    """Lines of sideways or upside-down text that no table has used."""
+    free = lambda ws: [w for w in ws if not any(F.inside(w, bb) for bb in taken)]
+    out = []
+    for q in range(4):
+        out += _sideways([w for w in free(p.side) if w.style.angle == q] , p.turn) if any(w.style.angle == q for w in free(p.side)) else []
+    for r in rows_of(free(p.flipped))[::-1]:
+        out.append(" ".join(w.text for w in reversed(r)))
+    return [t for t in out if re.search(r"\w", t)]
 
 
 def _place(lines, slots, gutters):
@@ -333,7 +364,7 @@ def _blocks(ls, body, leading, hy):
             w = cur[0].words
             if len(w) > 1 and (BULLET.match(w[0].text) or LIST.match(w[0].text)) and not w[0].sup:
                 b.marker = w[0].text
-            elif len(w[0].text) > 1 and re.match(r"^[•‣◦●○■□▪▫➢➤►✓❖\uf0b7\uf0a7\uf0d8]", w[0].text):
+            elif len(w[0].text) > 1 and re.match(r"^[•‣◦●○■□☐☑☒✓✗▪▫➢➤►❖\uf0b7\uf0a7\uf0d8]", w[0].text):
                 b.marker = w[0].text[0]
             out.append(b)
             cur.clear()
@@ -473,7 +504,7 @@ def _assemble(blocks, title, body, hy):
                 indents.pop()
             if not indents or x > indents[-1] + 3:
                 indents.append(x)
-            it = ListItem(b.page + 1, bb, text[len(mk):].strip(), "-" if not re.search(r"\w", mk) or mk == "o" or ord(mk[0]) > 0xE000 else mk, len(indents) - 1)
+            it = ListItem(b.page + 1, bb, text[len(mk):].strip(), "-" if mk in PLAIN or ord(mk[0]) > 0xE000 else mk, len(indents) - 1)
             sec.blocks.append(it)
             para = (it, b)
             continue

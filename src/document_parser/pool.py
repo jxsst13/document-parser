@@ -38,27 +38,41 @@ def _child(conn, source, memory_mb, options):
         conn.close()
 
 
-def parse_many(sources, workers=4, timeout=300, memory_mb=1024, options_for=None, **options):
-    """Yield (source, Document or ParseError) for each source, in the order they finish.
+def parse_many(sources, workers=4, timeout=300, memory_mb=450, options_for=None, **options):
+    """Parse several documents at the same time; the way to handle files from strangers.
+
+    Yield (source, Document or ParseError) for each source, in the order they finish.
 
     workers:   documents parsed at the same time
     timeout:   seconds one document may take before it is stopped (None = no limit)
     memory_mb: address space one document may use, Linux only (None = no limit). This counts
-               reserved memory, which is several times what is really used.
+               reserved memory, about two to four times what is really used. Four documents at
+               the default stay under 2 GB even if all of them are hostile.
     options:   as for parse(), the same for every document
+    image_dir: with images="extract", every document gets its own folder inside it
     options_for: function of the source returning extra options for that one, e.g. its own image_dir
     """
     from .export import from_dict
+    if isinstance(sources, (str, bytes, bytearray, os.PathLike)):
+        raise TypeError("parse_many takes a list of documents; use parse() for one")
     if workers < 1:
         raise ValueError("workers must be at least 1")
+    if mp.current_process().daemon:
+        raise RuntimeError("parse_many cannot start processes from inside a daemonic worker (a multiprocessing pool, "
+                           "Celery prefork). That worker is already a separate process: call parse() in it.")
     ctx = mp.get_context("spawn")
-    todo, running = deque(sources), {}
+    todo, running, n = deque(sources), {}, 0
     try:
         while todo or running:
             while todo and len(running) < workers:
                 src = todo.popleft()
                 rx, tx = ctx.Pipe(duplex=False)
-                opts = {**options, **(options_for(src) if options_for else {})}
+                opts = dict(options)
+                n += 1
+                if opts.get("image_dir"):
+                    stem = "" if isinstance(src, (bytes, bytearray)) else "_" + os.path.splitext(os.path.basename(os.fspath(src)))[0]
+                    opts["image_dir"] = os.path.join(opts["image_dir"], f"{n:04d}{stem}")
+                opts.update(options_for(src) if options_for else {})
                 p = ctx.Process(target=_child, daemon=True,
                                 args=(tx, os.fspath(src) if isinstance(src, os.PathLike) else src, memory_mb, opts))
                 p.start()

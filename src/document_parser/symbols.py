@@ -29,7 +29,12 @@ def kind(font: str):
     return WINGDINGS if "wingding" in f else SYMBOL if "symbol" in f and "segoe" not in f else None
 
 
-def translate(code: int, table, letters=True):
+# Characters that PDFium may return already decoded. As raw glyph codes the same numbers would mean
+# ∝ ⋅ (part of a brace) ← ° ±, which hardly occur; turning "µg" into "∝g" would be a grave error.
+DECODED = frozenset("µ×÷¬°±®©")
+
+
+def translate(code: int, table):
     """Unicode text for a glyph code (0-255 or its private-use twin), or None if unknown."""
     private = 0xF000 <= code <= 0xF0FF
     c = code & 0xFF if private else code
@@ -39,6 +44,4 @@ def translate(code: int, table, letters=True):
         if not private:
             return None
         table = SYMBOL if c in (0xA3, 0xB1, 0xB3, 0xB4, 0xB7, 0xB0) else WINGDINGS
-    if not private and not letters and c < 0x80:
-        return None
     return table.get(c)

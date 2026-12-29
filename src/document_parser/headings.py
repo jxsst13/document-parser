@@ -57,7 +57,20 @@ def _roman(s):
 
 
 def read_toc(pages):
-    """Find printed contents pages; returns entries and removes their words from the pages."""
+    """Find printed contents pages; returns entries and removes their words from the pages.
+
+    A price list or a dose table can look just like a contents page. The difference is that the
+    lines of a contents page come back later as headings, so that is checked before anything is
+    removed.
+    """
+    flat = {}
+
+    def elsewhere(titles, page):
+        """Share of titles that are printed on some other page too."""
+        if not flat:
+            flat.update({p.index: norm("".join(w.text for r in rows_of(p.words) for w in r)) for p in pages})
+        keys = [k for k in (norm(re.sub(r"\(.*|[.…_]{3,}.*", "", strip_number(t)))[:24] for t in titles) if len(k) > 3]
+        return sum(1 for k in keys if any(k in s for i, s in flat.items() if i != page.index)) / max(1, len(keys))
     entries, active, gap = [], False, 0
     for p in pages[:max(40, len(pages) // 5)]:
         rows = rows_of(p.words)
@@ -85,6 +98,10 @@ def read_toc(pages):
         nums = [int(h[2][1]) for h in hits if h[2][1].isdigit()]
         mono = sum(1 for a, b in zip(nums, nums[1:]) if b >= a) >= .75 * max(1, len(nums) - 1)
         good = mono and (led >= 3 and led >= .5 * len(hits) or title and len(hits) >= 3 or active and len(hits) >= 3)
+        if good:
+            titles = [re.sub(r"[\s.…_·‥]{3,}$", "", plain(h[2][0])) for h in hits]
+            sure = len(hits) >= 5 and led > .8 * len(hits) and sum(1 for t in titles if number_depth(t)) > .6 * len(hits)
+            good = sure or elsewhere(titles, p) >= (.3 if title else .5)
         if not good:
             if entries:
                 gap += 1

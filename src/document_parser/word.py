@@ -17,7 +17,8 @@ from xml.etree import ElementTree as ET
 
 from . import symbols
 from .headings import CAPTION, CONTENTS, find_headings
-from .layout import BULLET
+from .layout import PLAIN
+from .tables import flatten
 from .model import SUP_OFF, SUP_ON, Cell, Document, Figure, ListItem, Paragraph, Section, Table, plain
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -26,6 +27,8 @@ RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 WP = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
+M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+MAX_CELLS = 1_000_000        # rows x columns of one table
 MAX_XML = 300 * 1024 * 1024
 MAX_MEDIA = 200 * 1024 * 1024
 MAX_RATIO = 400              # compressed XML rarely exceeds ~50:1
@@ -83,10 +86,47 @@ def _on(el, tag):
     return None if v is None else v not in ("0", "false", "none", "off")
 
 
+def _font(rp):
+    f = rp.find(W + "rFonts") if rp is not None else None
+    return f.get(W + "ascii") or f.get(W + "hAnsi") if f is not None else None
+
+
+def _math(el):
+    """An equation on one line: (a)/(b), x^(2), x_(i), √(x)."""
+    def part(e, tag):
+        x = e.find(M + tag)
+        return "" if x is None else _math(x)
+
+    def wrap(s):
+        return s if re.fullmatch(r"[\w.]*", s) else f"({s})"
+    out = []
+    for x in el:
+        t = x.tag.replace(M, "")
+        if t == "t":
+            out.append(x.text or "")
+        elif t == "f":
+            out.append(f"{wrap(part(x, 'num'))}/{wrap(part(x, 'den'))}")
+        elif t in ("sSup", "sSub", "sSubSup"):
+            out.append(part(x, "e") + (f"_{wrap(part(x, 'sub'))}" if t != "sSup" else "") + (f"^{wrap(part(x, 'sup'))}" if t != "sSub" else ""))
+        elif t == "rad":
+            deg = part(x, "deg")
+            out.append(f"√{'[' + deg + ']' if deg else ''}({part(x, 'e')})")
+        elif t == "d":
+            pr = x.find(M + "dPr")
+            ch = lambda k, d: d if pr is None or pr.find(M + k) is None else pr.find(M + k).get(M + "val", d)
+            out.append(ch("begChr", "(") + ", ".join(_math(e) for e in x.findall(M + "e")) + ch("endChr", ")"))
+        elif t == "nary":
+            pr = x.find(f"{M}naryPr/{M}chr")
+            out.append(f"{pr.get(M + 'val', '∫') if pr is not None else '∫'}_{wrap(part(x, 'sub'))}^{wrap(part(x, 'sup'))} {part(x, 'e')}")
+        elif not t.endswith("Pr"):
+            out.append(_math(x))
+    return "".join(out)
+
+
 def _int(v, default=0):
     try:
         return int(float(v))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
@@ -105,7 +145,7 @@ class _Styles:
             num = ppr.find(W + "numPr") if ppr is not None else None
             self.s[sid] = dict(name=(_val(st, "name") or "").lower(), base=_val(st, "basedOn"), type=st.get(W + "type"),
                                lvl=_val(ppr, "outlineLvl"), num=_val(num, "numId"), ilvl=_val(num, "ilvl"),
-                               size=_val(rp, "sz"), bold=_on(rp, "b"), italic=_on(rp, "i"), caps=_on(rp, "caps"),
+                               size=_val(rp, "sz"), bold=_on(rp, "b"), italic=_on(rp, "i"), caps=_on(rp, "caps"), strike=_on(rp, "strike"), font=_font(rp),
                                under=_on(rp, "u"), vanish=_on(rp, "vanish"), sup=_val(rp, "vertAlign"))
             if st.get(W + "type") == "paragraph" and st.get(W + "default") in ("1", "true"):
                 self.default = sid
@@ -163,19 +203,23 @@ class _Numbering:
         for a in root.findall(W + "abstractNum"):
             lv = {}
             for l in a.findall(W + "lvl"):
-                lv[_int(l.get(W + "ilvl"))] = (_int(_val(l, "start"), 1), _val(l, "numFmt", "decimal"), _val(l, "lvlText", ""),
-                                               _on(l, "isLgl"))
+                lv[_int(l.get(W + "ilvl"))] = self.level(l)
             self.abstract[a.get(W + "abstractNumId")] = lv
         for n in root.findall(W + "num"):
             over = {_int(o.get(W + "ilvl")): _int(_val(o, "startOverride"), None) for o in n.findall(W + "lvlOverride")}
-            self.num[n.get(W + "numId")] = (_val(n, "abstractNumId"), over)
+            own = {_int(o.get(W + "ilvl")): self.level(o.find(W + "lvl")) for o in n.findall(W + "lvlOverride") if o.find(W + "lvl") is not None}
+            self.num[n.get(W + "numId")] = (_val(n, "abstractNumId"), over, own)
+
+    @staticmethod
+    def level(l):
+        return _int(_val(l, "start"), 1), _val(l, "numFmt", "decimal"), _val(l, "lvlText", ""), _on(l, "isLgl")
 
     def next(self, num_id, ilvl):
         """-> (marker text, is_bullet) or None"""
         if num_id not in self.num or num_id == "0":
             return None
-        aid, over = self.num[num_id]
-        levels = self.abstract.get(aid, {})
+        aid, over, own = self.num[num_id]
+        levels = {**self.abstract.get(aid, {}), **own}
         if ilvl not in levels:
             return None
         c = self.count.setdefault(aid, {})
@@ -234,17 +278,18 @@ class _Reader:
         for r in rr if rr is not None else ():
             if r.get("TargetMode") != "External":
                 self.rels[r.get("Id")] = r.get("Target", "")
+        self.page = 1
+        self.out = []                 # _P | Table | Figure
+        self.saved, self.spent = {}, 0
+        self.fields = []              # stack of open fields; True while inside a contents field
+        self.warnings = []
         self.notes = {}
         for kind in ("footnote", "endnote"):
             root = zf.xml(f"{base}/{kind}s.xml")
             for n in root if root is not None else ():
                 if n.get(W + "type") in (None, "normal"):
                     self.notes[kind, n.get(W + "id")] = " ".join(self.runs(p)[0].strip() for p in n.iter(W + "p"))
-        self.page = 1
-        self.out = []                 # _P | Table | Figure
-        self.saved = {}
-        self.fields = []              # stack of open fields; True while inside a contents field
-        self.warnings = []
+                    self.page, self.fields = 1, []
 
     # ---- inline content
     def runs(self, p, sid=None):
@@ -261,6 +306,11 @@ class _Reader:
                     continue                    # deleted by a tracked change, or duplicated content
                 if t == W + "r":
                     run(x, depth)
+                elif t == M + "oMath":
+                    s = _math(x)
+                    if s and not any(self.fields):
+                        parts.append(f" {s} ")
+                        weight[self.styles.base_size, False, False, False] += len(s)
                 elif t == W + "txbxContent":
                     boxes.append(x)
                 else:
@@ -275,14 +325,33 @@ class _Reader:
                 if v is None and rs:
                     v = self.styles.get(rs, key)
                 return v if v is not None else self.styles.get(sid, key)
-            if prop("vanish", "vanish"):
+            for x in r:                             # field marks count even in hidden text
+                if x.tag == W + "fldChar":
+                    k = x.get(W + "fldCharType")
+                    if k == "begin":
+                        self.fields.append(False)
+                        box = x.find(f"{W}ffData/{W}checkBox")
+                        if box is not None:
+                            on = _on(box, "checked")
+                            parts.append(("☒" if (_on(box, "default") if on is None else on) else "☐") + " ")
+                    elif k == "end" and self.fields:
+                        self.fields.pop()
+                elif x.tag == W + "instrText" and self.fields and re.match(r"\s*TOC\b", x.text or ""):
+                    self.fields[-1] = True
+            if prop("vanish", "vanish") or any(self.fields):
                 return
+            fonts = rp.find(W + "rFonts") if rp is not None else None
+            font = (fonts.get(W + "ascii") or fonts.get(W + "hAnsi")) if fonts is not None else None
+            table = symbols.kind(font or self.styles.get(rs, "font") or self.styles.get(sid, "font") or "")
             sup = (_val(rp, "vertAlign") or (self.styles.get(rs, "sup") if rs else None)) == "superscript"
             buf = []
             for x in r:
                 t = x.tag
                 if t == W + "t":
-                    buf.append(x.text or "")
+                    s = x.text or ""
+                    if table is not None or any("\uf000" <= c <= "\uf0ff" for c in s):
+                        s = "".join(c if c.isspace() else symbols.translate(ord(c), table) or c for c in s)
+                    buf.append(s)
                 elif t in (W + "tab", W + "br", W + "cr", W + "ptab"):
                     if t == W + "br" and x.get(W + "type") == "page":
                         self.page += 1
@@ -306,19 +375,12 @@ class _Reader:
                             d = next(x.iter(WP + "docPr"), None)
                             figs.append((rid, (d.get("descr") or "") if d is not None else ""))
                     walk(x, depth + 1)
-                elif t == W + "fldChar":
-                    k = x.get(W + "fldCharType")
-                    if k == "begin":
-                        self.fields.append(False)
-                    elif k == "end" and self.fields:
-                        self.fields.pop()
-                elif t == W + "instrText":
-                    if self.fields and re.match(r"\s*TOC\b", x.text or ""):
-                        self.fields[-1] = True
             s = "".join(buf)
             if s:
                 if prop("caps", "caps"):
-                    s = s.upper()
+                    s = "".join(c if c in "µμ" else c.upper() for c in s)      # Μ would read as M: µg -> MG
+                if (prop("strike", "strike") or prop("dstrike", "strike")) and s.strip():
+                    s = f"~~{s.strip()}~~" + (" " if s[-1:].isspace() else "")
                 if sup and s.strip() and SUP_ON not in s:
                     s = SUP_ON + s.strip() + SUP_OFF
                 parts.append(s)
@@ -362,10 +424,11 @@ class _Reader:
             return
         sid = _val(ppr, "pStyle") or self.styles.default
         name = self.styles.s.get(sid, {}).get("name", "")
+        if any(self.fields) and self.styles.heading(sid) and not name.startswith("toc"):
+            self.fields = []                       # the contents field was never closed
         was_toc = any(self.fields)
         text, weight, figs, notes, boxes = self.runs(p, sid)
-        in_toc = was_toc or any(self.fields) or re.fullmatch(r"toc \d|table of figures|toc heading", name)
-        if in_toc:
+        if not text and (was_toc or any(self.fields)) or re.fullmatch(r"toc \d|table of figures|toc heading", name):
             return
         lv = _val(ppr, "outlineLvl")
         level = (_int(lv, 9) + 1) % 10 if lv is not None else self.styles.heading(sid)
@@ -385,9 +448,9 @@ class _Reader:
             elif mark and mark[0].strip():
                 b.marker, b.ilvl = mark[0].strip(), il
             else:
-                m = re.match(r"^([-–•‣◦●○■□▪▫➢➤►✓❖·\uf0b7\uf0a7\uf0d8]|\(?(?:\d{1,2}|[a-z]|[ivx]{1,4})[.)])\s+", text)
+                m = re.match(r"^([-–•‣◦●○■□☐☑☒✓✗▪▫➢➤►❖*·\uf0b7\uf0a7\uf0d8]|\(?(?:\d{1,2}|[a-z]|[ivx]{1,4})[.)])\s+", text)
                 if m and not level:
-                    b.marker, b.text = ("-" if BULLET.match(m.group(1)) or m.group(1) in "-–" else m.group(1)), text[m.end():]
+                    b.marker, b.text = ("-" if m.group(1) in PLAIN or ord(m.group(1)[0]) > 0xE000 else m.group(1)), text[m.end():]
             self.out.append(b)
         if self.images != "ignore":
             for rid, alt in figs:
@@ -408,16 +471,19 @@ class _Reader:
             return self.saved[rid]
         name = posixpath.normpath(posixpath.join(self.base, self.rels[rid])) if not self.rels[rid].startswith("/") else self.rels[rid][1:]
         ext = posixpath.splitext(name)[1].lower()
-        path = None
-        if ext in IMAGE_EXT:
+        path = self.saved.get(name)
+        if path is None and ext in IMAGE_EXT and self.spent < MAX_MEDIA:
             data = self.zf.read(name, MAX_MEDIA)
             if data:
+                self.spent += len(data)
+                if self.spent >= MAX_MEDIA:
+                    self.warnings.append("Images add up to more than 200 MB; the remaining ones were not written.")
                 os.makedirs(self.image_dir, exist_ok=True)
                 # our own file name: the one inside the archive is not trusted
-                path = os.path.join(self.image_dir, f"image{len(self.saved) + 1:04d}{ext}")
+                path = os.path.join(self.image_dir, f"image{len(set(filter(None, self.saved.values()))) + 1:04d}{ext}")
                 with open(path, "wb") as f:
                     f.write(data)
-        self.saved[rid] = path
+        self.saved[rid] = self.saved[name] = path
         return path
 
     def cell_text(self, tc, depth):
@@ -428,10 +494,7 @@ class _Reader:
         parts, figs = [], []
         for b in got:
             if isinstance(b, Table):
-                g = [[""] * b.n_cols for _ in range(b.n_rows)]
-                for c in b.cells:
-                    g[c.row][c.col] = c.raw
-                parts.append("; ".join(" | ".join(v for v in r if v) for r in g if any(r)))
+                parts.append(flatten(b))
             elif isinstance(b, Figure):
                 figs.append(b)
             else:
@@ -483,6 +546,8 @@ class _Reader:
                 j += span
             ncol = max(ncol, j)
             rows.append(i)
+            if len(rows) * ncol > MAX_CELLS:
+                raise ValueError(f"a table of {len(rows)} x {ncol} cells; refusing to build it")
         t = Table(start, (), len(rows), ncol, cells, max(1, head))
         t.pages, t.method = list(range(start, self.page + 1)), "word"
         t.figs = figs

@@ -61,11 +61,13 @@ def rows_of(words) -> list:
     # Fold small raised/lowered fragments into the neighbouring row they touch.
     merged = [False] * len(out)
     for i, r in enumerate(out):
-        max(w.style.size for w in r)
+        small = min(w.style.size for w in r)
         for j in (i + 1, i - 1, i + 2):
             if not 0 <= j < len(out) or merged[j]:
                 continue
             q = out[j]
+            if max(h.style.size for h in q) <= 1.15 * small and not any(h.sup for h in q):
+                continue                       # nothing here a smaller word could attach to
             keep = []
             for w in r:
                 host = None
@@ -167,7 +169,9 @@ def split_row(row, gutters, gap_em=1.6) -> list:
     return segs
 
 
-BULLET = re.compile(r"^([•‣◦●○■□▪▫◆◇➢➤►✓❖–—\-*·\uf0b7\uf0a7\uf0d8\uf0a8\uf02d]|o)$")
+BULLET = re.compile(r"^([•‣◦●○■□☐☑☒✗▪▫◆◇➢➤►✓❖–—\-*·\uf0b7\uf0a7\uf0d8\uf0a8\uf02d]|o)$")
+# Bullets that carry no meaning of their own. Boxes, ticks and "*" do (a choice, a note), so they are kept.
+PLAIN = frozenset("•‣◦●○▪▫◆◇➢➤►❖–—-·o")
 NUM_MARK = re.compile(r"^(\(?(\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)]|\(\d{1,3}\)|(\d{1,3}|[A-Z])(\.\d{1,3})+\.?|\d{1,2}|[A-Z])$")
 
 
@@ -221,8 +225,9 @@ def _norm(t):
 def strip_furniture(pages, grids) -> int:
     """Remove repeating page headers/footers in place; returns how many words went.
 
-    A line is furniture if the same text (numbers masked) sits at the same height
-    on many pages and nothing but furniture lies between it and the page edge.
+    A line is furniture if the same text sits at the same height on many pages and nothing
+    but furniture lies between it and the page edge. Numbers in it must be the same everywhere
+    or advance with the page: "Page 7 of 90" is furniture, "Cohort 2: 20 mg" is not.
     A table's repeated header row also looks like that, so rows inside a ruled
     grid only count when the whole grid repeats.
     """
@@ -230,26 +235,35 @@ def strip_furniture(pages, grids) -> int:
     if n < 2:
         return 0
     rows = []
-    seen = defaultdict(set)
+    seen = defaultdict(dict)                       # key -> {page index: numbers in such lines}
+    margin = (.22, .8) if n > 3 else (.1, .9)      # little evidence in a short file: only the very edge
+    # (document codes such as 2017N327125_01 change from version to version and carry no dose)
+    code = re.compile(r"(?=\S*[A-Za-z_])(?=\S*\d\S*\d\S*\d\S*\d)\S{8,}")
+    digits = lambda r: tuple(int(x) for x in re.findall(r"\d{1,9}", " ".join(code.sub("", w.text) for w in r)))
     for p in pages:
         rs = [(r, min(w.y0 for w in r), max(w.y1 for w in r), _norm("".join(w.text for w in r))) for r in rows_of(p.words)]
         rows.append(rs)
         for r, y0, y1, t in rs:
             yb = r[0].base
-            top = yb < .22 * p.height
-            if top or yb > .8 * p.height:
+            top = yb < margin[0] * p.height
+            if top or yb > margin[1] * p.height:
                 key = (t, top, round((yb if top else p.height - yb) / 4))
                 for d in (-1, 0, 1):
-                    seen[key[0], key[1], key[2] + d].add(p.index)
+                    seen[key[0], key[1], key[2] + d].setdefault(p.index, set()).add(digits(r))
     need = max(2, min(3, n)) if n < 12 else max(3, min(12, int(.06 * n)))
     removed = 0
 
     def repeated(p, r, t, top):
         yb = r[0].base
         k = (t, top, round((yb if top else p.height - yb) / 4))
-        pgs = seen.get(k, ())
+        pgs = seen.get(k, {})
         if len(pgs) < need:
             return False
+        mine = digits(r)
+        if mine:
+            pgs = {q for q, ds in pgs.items() if any(len(d) == len(mine) and all(a in (b, b + q - p.index) for a, b in zip(d, mine)) for d in ds)}
+            if len(pgs) < need:
+                return False
         # a table running over a few pages repeats densely but locally
         lo, hi = max(0, p.index - 12), min(n, p.index + 13)
         near = sum(1 for q in range(lo, hi) if q in pgs)
@@ -262,7 +276,7 @@ def strip_furniture(pages, grids) -> int:
             order = rs if top else rs[::-1]
             for k, (r, y0, y1, t) in enumerate(order):
                 yb = r[0].base
-                if not (yb < .22 * p.height if top else yb > .8 * p.height):
+                if not (yb < margin[0] * p.height if top else yb > margin[1] * p.height):
                     break
                 edge = yb < .1 * p.height if top else yb > .9 * p.height
                 page_no = edge and re.fullmatch(r"(page)?0(of0)?|0", t) and len(r) <= 5
@@ -312,7 +326,7 @@ def strip_line_numbers(pages) -> int:
             break
     if len(hits) < 2 and len(pages) > 2:
         return 0
-    if sum(n for _, _, n in hits) < 12 * len(hits):
+    if sum(n for _, _, n in hits) < (25 if len(hits) == 1 else 12) * len(hits):
         return 0                               # short numbered lists or table keys
     for p, ids, _ in hits:
         p.words = [w for w in p.words if id(w) not in ids]

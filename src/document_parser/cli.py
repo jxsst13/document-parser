@@ -21,7 +21,7 @@ def render(doc, fmt, args):
         return to_yaml(doc)
     if fmt == "jsonl":
         return to_jsonl(doc, args.chunk_chars)
-    md = to_markdown(doc, tables=args.tables, page_markers=args.page_markers)
+    md = to_markdown(doc, tables=args.tables, page_markers=args.page_markers, relative_to=args.output)
     return md if fmt == "md" else to_outline(doc, md)
 
 

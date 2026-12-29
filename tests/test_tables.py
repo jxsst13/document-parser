@@ -154,4 +154,4 @@ def test_tall_empty_panel_is_not_a_table():
 
 def test_pipe_rendering_escapes_and_folds_headers():
     t = Table(1, (), 3, 2, [Cell(0, 0, "A"), Cell(0, 1, "x|y"), Cell(1, 0, "A"), Cell(1, 1, "b\nc"), Cell(2, 0, "<b>"), Cell(2, 1, "2*3")], 2)
-    assert table_markdown(t).split("\n") == ["| A | x\\|y / b<br>c |", "| --- | --- |", "| \\<b> | 2*3 |"]
+    assert table_markdown(t).split("\n") == ["| A | x\\|y / b<br>c |", "| --- | --- |", "| \\<b> | 2\\*3 |"]

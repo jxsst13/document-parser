@@ -4,13 +4,15 @@ from __future__ import annotations
 import html
 import os
 import re
+from urllib.parse import quote
 
 from .model import SUP_OFF, SUP_ON, Table
 
 
 def _md(s):
     s = re.sub(r"<(?=[A-Za-z/!?])", r"\\<", s)
-    s = re.sub(r"(?<![\w*])\*|\*(?![\w*])", r"\\*", s)
+    s = s.replace("*", "\\*").replace("](", "]\\(")
+    s = re.sub(r"(?<![\w_\\])_(?=[^\W_])|(?<=[^\W_])_(?![\w_])", r"\\_", s)
     return s.replace(SUP_ON, "<sup>").replace(SUP_OFF, "</sup>")
 
 
@@ -45,8 +47,11 @@ def table_markdown(t: Table, style="auto") -> str:
     return "\n".join([line(head), "|" + " --- |" * t.n_cols] + [line(r) for r in g[h:]])
 
 
-def to_markdown(doc, tables="auto", page_markers=False, base_level=1, include_title=True) -> str:
-    """Markdown with real heading depth; sections deeper than 6 are clamped to ######."""
+def to_markdown(doc, tables="auto", page_markers=False, base_level=1, include_title=True, relative_to=None) -> str:
+    """Markdown with real heading depth; sections deeper than 6 are clamped to ######.
+
+    relative_to: folder the Markdown will be saved in, so that links to extracted images work.
+    """
     out, page = [], 0
     if doc.title and include_title:
         out.append(f"**{_md(doc.title)}**")
@@ -60,7 +65,7 @@ def to_markdown(doc, tables="auto", page_markers=False, base_level=1, include_ti
         if s.level:
             mark(s.page)
             out.append("#" * min(6, s.level + base_level - 1) + " " + _md(s.title))
-        prev = None
+        prev, depth0 = None, 0
         for b in s.blocks:
             mark(b.page)
             if b.kind == "paragraph":
@@ -72,7 +77,15 @@ def to_markdown(doc, tables="auto", page_markers=False, base_level=1, include_ti
                 num = re.match(r"^(\d+)[.)]$", b.marker)
                 mk = b.marker if num else "-"
                 lead = "" if num or b.marker == "-" else _md(b.marker) + " "
-                item = "    " * b.depth + mk + " " + lead + _md(b.raw)
+                if prev is None or prev.kind != "list_item":
+                    depth0, last = b.depth, {}
+                depth0 = min(depth0, b.depth)
+                if num and b.depth in last and int(num[1]) != last[b.depth] + 1:
+                    lead, mk = mk + " ", "-"         # Markdown would silently renumber 1, 2, 4 to 1, 2, 3
+                last = {k: v for k, v in last.items() if k < b.depth}
+                if num:
+                    last[b.depth] = int(num[1])
+                item = "    " * (b.depth - depth0) + mk + " " + lead + _md(b.raw)
                 if prev is not None and prev.kind == "list_item" and out:
                     out[-1] += "\n" + item
                 else:
@@ -84,7 +97,10 @@ def to_markdown(doc, tables="auto", page_markers=False, base_level=1, include_ti
             elif b.kind == "figure":
                 cap = _md(b.caption or "Figure")
                 alt = cap.replace("[", "\\[").replace("]", "\\]")
-                out.append(f"![{alt}]({b.path.replace(os.sep, '/')})" if b.path else f"*[{alt}]*")
+                path = os.path.relpath(b.path, relative_to) if b.path and relative_to else b.path
+                out.append(f"![{alt}]({quote(path.replace(os.sep, '/'))})" if path else f"*[{alt}]*")
+                if b.text:
+                    out.append("Text in figure: " + _md("; ".join(b.text.split("\n"))))
             prev = b
     return "\n\n".join(out) + "\n"
 
@@ -100,7 +116,7 @@ def to_dict(doc, raw=False) -> dict:
             if b.kind == "list_item":
                 d.update(marker=b.marker, depth=b.depth)
         elif b.kind == "table":
-            d.update(caption=b.caption, pages=b.pages, n_rows=b.n_rows, n_cols=b.n_cols, header_rows=b.header_rows, method=b.method,
+            d.update(caption=b.caption, pages=b.pages, regions=[{"page": p, "bbox": [round(v, 1) for v in bb]} for p, bb in b.regions], n_rows=b.n_rows, n_cols=b.n_cols, header_rows=b.header_rows, method=b.method,
                      cells=[{"row": c.row, "col": c.col, "rowspan": c.rowspan, "colspan": c.colspan, "text": txt(c)}
                             for c in sorted(b.cells, key=lambda c: (c.row, c.col))])
         else:
@@ -108,7 +124,7 @@ def to_dict(doc, raw=False) -> dict:
         return d
 
     def section(s):
-        return {"title": s.title, "level": s.level, "page": s.page, "level_source": s.source,
+        return {"title": s.title, "level": s.level, "page": s.page, "bbox": [round(v, 1) for v in s.bbox] if s.bbox else None, "level_source": s.source,
                 "confidence": s.confidence, "blocks": [block(b) for b in s.blocks],
                 "children": [section(c) for c in s.children]}
     r = section(doc.root)

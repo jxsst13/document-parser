@@ -61,11 +61,12 @@ def from_dict(d) -> Document:
             return Figure(b["page"], bb, b.get("caption"), b.get("text") or "", b.get("path"))
         t = Table(b["page"], bb, b["n_rows"], b["n_cols"],
                   [Cell(c["row"], c["col"], c["text"], c["rowspan"], c["colspan"]) for c in b["cells"]],
-                  b["header_rows"], b.get("caption"), b["pages"], b.get("method", "ruled"))
+                  b["header_rows"], b.get("caption"), b["pages"], b.get("method", "ruled"),
+                  [(r["page"], tuple(r["bbox"])) for r in b.get("regions", ())])
         return t
 
     def section(s, parent):
-        n = Section(s["title"], s["level"], s["page"], (), s.get("level_source", ""), s.get("confidence", 1.0), parent=parent)
+        n = Section(s["title"], s["level"], s["page"], tuple(s.get("bbox") or ()), s.get("level_source", ""), s.get("confidence", 1.0), parent=parent)
         n.blocks = [block(b) for b in s["blocks"]]
         n.children = [section(c, n) for c in s["children"]]
         return n
@@ -81,7 +82,7 @@ def _block_md(b):
     if b.kind == "list_item":
         return "  " * b.depth + (b.marker if re.match(r"^\d+[.)]$", b.marker) else "- " + (b.marker if b.marker != "-" else "")).rstrip() + " " + _md(b.raw)
     if b.kind == "figure":
-        return f"[Figure: {_md(b.caption or b.text[:200] or 'no caption')}]"
+        return f"[Figure: {_md(b.caption or 'no caption')}]" + (f" Text in figure: {_md('; '.join(b.text.split(chr(10))))}" if b.text else "")
     return _md(b.raw)
 
 
@@ -132,6 +133,11 @@ def to_chunks(doc, max_chars=4000) -> list:
                 pages.update(b.pages if b.kind == "table" and b.pages else [b.page])
                 kinds.add(b.kind)
         flush()
+        if sec.level and not sec.blocks and not sec.children:      # the heading is all there is: "5.1 Age over 18"
+            buf.append(_md(sec.title))
+            pages.add(sec.page)
+            kinds.add("heading")
+            flush()
     return out
 
 

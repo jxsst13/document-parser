@@ -1,9 +1,13 @@
 """Raster images and vector drawings."""
 from __future__ import annotations
 
+import math
 import os
 import struct
 import zlib
+
+
+MAX_PIXELS = 12_000_000      # per picture; larger regions are rendered at a lower resolution
 
 
 def contains(a, b, pad=3):
@@ -85,26 +89,37 @@ def figures(page, draws, taken):
     return [b for b in boxes if _area(b) > 900 and not any(_overlap(b, t) > .5 * _area(b) for t in taken)]
 
 
+def is_prose(rows):
+    """Text over a picture that is page text (a watermark or letterhead lies behind it), not labels."""
+    long = 0
+    for r in rows:
+        run = best = 1
+        for a, b in zip(r, r[1:]):
+            run = run + 1 if b.x0 - a.x1 < .9 * b.style.size else 1
+            best = max(best, run)
+        long += best >= 7
+    return long >= 2 or sum(map(len, rows)) > 120
+
+
 def _png(bitmap, path):
     """Write a PDFium BGR(x)/grey bitmap without needing Pillow."""
     w, h, stride, n = bitmap.width, bitmap.height, bitmap.stride, bitmap.n_channels
     buf = memoryview(bitmap.buffer).cast("B")
-    raw = bytearray()
+    pack, data = zlib.compressobj(6), []
     for y in range(h):
         row = bytes(buf[y * stride:y * stride + w * n])
-        raw.append(0)
-        if n == 1:
-            raw += row
-        else:
+        if n > 1:
             rgb = bytearray(w * 3)
             rgb[0::3], rgb[1::3], rgb[2::3] = row[2::n], row[1::n], row[0::n]
-            raw += rgb
+            row = bytes(rgb)
+        data.append(pack.compress(b"\0" + row))
+    data.append(pack.flush())
 
     def chunk(t, d):
         return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
     with open(path, "wb") as f:
         f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0 if n == 1 else 2, 0, 0, 0)) +
-                chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
+                chunk(b"IDAT", b"".join(data)) + chunk(b"IEND", b""))
 
 
 def save(pdf, document, pages, folder, dpi):
@@ -122,7 +137,9 @@ def save(pdf, document, pages, folder, dpi):
             extra = (p.turn * 90 - page.get_rotation()) % 360
             if p.width - crop[0] - crop[2] < 2 or p.height - crop[1] - crop[3] < 2:
                 continue
-            bm = page.render(scale=dpi / 72, crop=crop, rotation=extra)
+            wide, high = p.width - crop[0] - crop[2], p.height - crop[1] - crop[3]
+            scale = min(dpi / 72, math.sqrt(MAX_PIXELS / (wide * high)), 20000 / max(wide, high))
+            bm = page.render(scale=scale, crop=crop, rotation=extra)
             path = os.path.join(folder, f"page{fig.page:04d}_{k}.png")
             _png(bm, path)
             bm.close()

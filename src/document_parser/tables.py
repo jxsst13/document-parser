@@ -729,7 +729,7 @@ def _glossary(t):
 
 def _row_texts(t, n):
     g = t.grid
-    return [tuple(re.sub(r"\W+", "", c.lower()) for c in g[i]) for i in range(min(n, t.n_rows))]
+    return [tuple(" ".join(c.lower().split()) for c in g[i]) for i in range(min(n, t.n_rows))]
 
 
 def _remap(t, xs):
@@ -753,7 +753,7 @@ def _header_plus(a, b):
 def _same_header(a, b):
     """Rows of b that repeat a's header, even if the page break changed how its rows were cut."""
     def bag(t, n):
-        return sorted(re.sub(r"\W+", "", w.lower()) for c in t.cells if c.row < n for w in c.raw.split())
+        return sorted(w.lower() for c in t.cells if c.row < n for w in c.raw.split())
     for h in range(min(a.header_rows, a.n_rows - 1, 6), 0, -1):
         want = bag(a, h)
         if len(want) < 3:

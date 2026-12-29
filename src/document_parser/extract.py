@@ -19,6 +19,7 @@ from .model import SUP_OFF, SUP_ON
 BOLD = re.compile(r"bold|black|heavy|semibold|demi|[-,]bd|medi(?!um)|cmbx", re.I)
 ITALIC = re.compile(r"ital|obli|[-,]it\b|cmti", re.I)
 MAX_OBJECTS = 40000      # per page; beyond this the page is a plot, not a layout
+MAX_CHARS = 150000       # per page; a dense printed page has about 10,000
 
 
 class Style:
@@ -43,7 +44,7 @@ class Word:
 
 class Page:
     __slots__ = ("index", "width", "height", "words", "hrules", "vrules", "fills", "ink",
-                 "images", "turn", "geom", "roles", "side", "black")
+                 "images", "turn", "geom", "roles", "side", "black", "flipped", "clipped")
 
     def __init__(self, index, width, height):
         self.index, self.width, self.height = index, width, height
@@ -52,6 +53,8 @@ class Page:
         self.black = []                      # near-black filled boxes: redactions or dark headers
         self.side = []                       # words at a right angle to the page (rotated headers)
         self.turn, self.geom = 0, None       # how to get back to PDF space
+        self.flipped = []                    # upside-down words
+        self.clipped = False                 # more characters than MAX_CHARS
         self.roles = {}                      # marked-content id -> structure role
 
 
@@ -60,6 +63,10 @@ def _mul(a, m):
     return (a[0] * m[0] + a[1] * m[2], a[0] * m[1] + a[1] * m[3],
             a[2] * m[0] + a[3] * m[2], a[2] * m[1] + a[3] * m[3],
             a[4] * m[0] + a[5] * m[2] + m[4], a[4] * m[1] + a[5] * m[3] + m[5])
+
+
+def _overlap(a, b):
+    return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
 
 
 def _utf16(fn, *args):
@@ -107,7 +114,7 @@ class Extractor:
         raw = page.raw
         l, b, r, t = page.get_bbox()
         rot = (page.get_rotation() // 90) % 4
-        words, turned = self._words(page)
+        words, turned, clipped = self._words(page)
         # A sideways table on an unrotated page: turn the page so its text is upright.
         turn = (rot + turned(rot)) % 4
         w, h = r - l, t - b
@@ -128,7 +135,7 @@ class Extractor:
             return (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))
 
         p = Page(i, w, h)
-        p.turn, p.geom = turn, (l, b, r, t)
+        p.turn, p.geom, p.clipped = turn, (l, b, r, t), clipped
         seen = set()
         for text, x0, y0, x1, y1, ox, oy, st, glue in words:
             bx = box(x0, y0, x1, y1)
@@ -141,7 +148,12 @@ class Extractor:
             seen.add(k)
             p.words.append(Word(text, *bx, fx(ox, oy)[1], st, glue))
         p.side = [wd for wd in p.words if wd.style.angle is not None and (wd.style.angle - turn) % 2]
+        p.flipped = [wd for wd in p.words if wd.style.angle == (turn + 2) % 4]
         p.words = [wd for wd in p.words if wd.style.angle is None or wd.style.angle == turn]
+        for f in self._fields(raw, box):          # sits on the baseline of the label beside it
+            f.base = min((w.base for w in p.words), key=lambda y: abs(y - f.base), default=f.base) if any(
+                abs(w.base - f.base) < .6 * f.style.size for w in p.words) else f.base
+            p.words.append(f)
         self._graphics(raw, p, box)
         self._redact(p)
         self._roles(raw, p)
@@ -158,6 +170,7 @@ class Extractor:
         shifted = set() if shifted is None else shifted
         raw_font = ""
         n = R.FPDFText_CountChars(tp)
+        clipped, n = n > MAX_CHARS, min(n, MAX_CHARS)
         uni, getobj, loose = R.FPDFText_GetUnicode, R.FPDFText_GetTextObject, R.FPDFText_GetLooseCharBox
         rect, mat = R.FS_RECTF(), R.FS_MATRIX()
         ox, oy = C.c_double(), C.c_double()
@@ -218,8 +231,8 @@ class Extractor:
                 y0, y1 = y1, y0
             ch = chr(u)
             if st.symbol is not None or 0xF000 <= u <= 0xF0FF:
-                got = symbols.translate(u, st.symbol)
-                if ch in "xyz" and out and (cur is None):
+                got = None if ch in symbols.DECODED else symbols.translate(u, st.symbol)
+                if ch in "xyz" and out and cur is None and st.symbol is symbols.SYMBOL:
                     got = "•"                   # subset fonts renumber glyphs; a lone x, y or z is the bullet
                 if got == "":
                     continue
@@ -257,7 +270,35 @@ class Extractor:
             if best != rot and known[best] > 2 * known.get(rot, 0) and known[best] > 40:
                 return best - rot
             return 0
-        return out, turned
+        return out, turned, clipped
+
+    @staticmethod
+    def _fields(raw, box):
+        """What was typed into form fields and text notes; it is not part of the page's own text."""
+        out, rect = [], R.FS_RECTF()
+        for k in range(min(R.FPDFPage_GetAnnotCount(raw), 3000)):
+            an = R.FPDFPage_GetAnnot(raw, k)
+            if not an:
+                continue
+            try:
+                kind = R.FPDFAnnot_GetSubtype(an)
+                if kind not in (R.FPDF_ANNOT_WIDGET, R.FPDF_ANNOT_FREETEXT) or R.FPDFAnnot_GetFlags(an) & 2:
+                    continue                         # flag 2: hidden
+                get = lambda key: _utf16(lambda buf, n: R.FPDFAnnot_GetStringValue(an, key, C.cast(buf, C.POINTER(R.FPDF_WCHAR)) if buf else None, n))
+                if kind == R.FPDF_ANNOT_FREETEXT:
+                    text = get(b"Contents")
+                else:
+                    state = get(b"AS")
+                    text = ("☐" if state == "Off" else "☒") if state else get(b"V")
+                text = " ".join(text.split())
+                if not text or not R.FPDFAnnot_GetRect(an, C.byref(rect)):
+                    continue
+                bx = box(rect.left, rect.bottom, rect.right, rect.top)
+                size = max(4.0, min(11.0, .75 * (bx[3] - bx[1])))
+                out.append(Word(text, *bx, (bx[1] + bx[3]) / 2 + .35 * size, Style(size, False, False, 0, "", 0, -1), False))
+            finally:
+                R.FPDFPage_CloseAnnot(an)
+        return out
 
     def _style(self, tp, i, obj, mat, styles):
         name, bold, italic = self._font(obj) if obj else ("", False, False)
@@ -382,6 +423,7 @@ class Extractor:
                 self._rule(p, bb)
             return
         self.segments += n
+        see_through = a.value < 200
         if n > 5000 or self.segments > 60000:       # a plot: its outline is all we need
             p.ink.append(bb)
             return
@@ -419,7 +461,10 @@ class Extractor:
         if stroke.value and not white:
             for q in straight:
                 self._rule(p, q)
-        elif fill.value and not white:
+        elif fill.value and white:
+            if a.value > 200:                       # painted over a black box: that one was only a frame
+                p.black = [q for q in p.black if _overlap(q, bb) < .8 * (q[2] - q[0]) * (q[3] - q[1])]
+        elif fill.value:
             for q in subs:                      # often every border of a table in one path
                 if len(q) < 3:
                     continue
@@ -427,7 +472,7 @@ class Extractor:
                 bb = box(min(xs), min(ys), max(xs), max(ys))
                 if not self._rule(p, bb) and (bb[2] - bb[0]) * (bb[3] - bb[1]) < .7 * page_area:
                     p.fills.append(bb)
-                    if stroke.value == 0 and max(r.value, g.value, b.value) < 45 and bb[3] - bb[1] > 5 and bb[2] - bb[0] > 5:
+                    if stroke.value == 0 and not see_through and max(r.value, g.value, b.value) < 45 and bb[3] - bb[1] > 5 and bb[2] - bb[0] > 5:
                         p.black.append(bb)
 
     @staticmethod
