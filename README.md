@@ -1,0 +1,95 @@
+# document-parser
+
+Turns PDF and Word files into Markdown, JSON, YAML or search chunks, keeping the **heading hierarchy**, the
+**tables** (merged cells, tables that run over several pages) and the **images** (optional). No GPU, no ML models,
+no OCR. One dependency: [`pypdfium2`](https://pypi.org/project/pypdfium2/).
+
+It was built for clinical study protocols and uses nothing specific to them. Why it works the way it does,
+with the measurements, is in [docs/DECISIONS.md](docs/DECISIONS.md).
+
+```python
+from document_parser import parse, to_json, to_yaml, to_chunks
+
+doc = parse("protocol.pdf")               # or .docx, or bytes; images="ignore" | "reference" | "extract"
+doc.to_markdown()
+print(doc.outline())
+doc.find("Inclusion criteria").path       # ['5 STUDY POPULATION', '5.1 Inclusion Criteria']
+doc.tables[0].grid                        # list of rows; pages, caption and merged cells are there too
+doc.warnings                              # scanned pages, redactions, unreadable fonts
+```
+
+Several documents at once, each in its own process with a time and memory limit:
+
+```python
+from document_parser import ParseError, parse_many
+
+if __name__ == "__main__":                # needed in scripts: workers are started with "spawn"
+    for path, doc in parse_many(paths, workers=4):
+        if isinstance(doc, ParseError):
+            print(path, doc)
+```
+
+Use `parse_many` for files you do not trust, even for one file (`workers=1`): `parse` has no time or memory limit.
+
+## Command line
+
+```
+document-parser *.pdf -o out -f md,json,yaml,jsonl,outline -j 4
+document-parser out/protocol.json -o out -f yaml,jsonl     # convert without parsing again
+```
+
+| Format | For |
+| --- | --- |
+| `md` | reading, grep, LLM context. Real heading depth; tables with merged cells are written as HTML |
+| `json` | the full structure. Every other format can be made from it |
+| `yaml` | the same content as JSON |
+| `jsonl` | one chunk per line for search or RAG, cut at section borders, each with its section path and pages |
+| `outline` | contents list with Markdown line ranges, so that an agent can open only the part it needs |
+
+Convert from JSON, not from Markdown: Markdown cannot hold pages, positions or evidence. Superscripts read from a saved
+JSON file come out as `^x` instead of `<sup>x</sup>`.
+
+## Measured
+
+On public protocols from ClinicalTrials.gov, on 4 cores:
+
+| | |
+| --- | --- |
+| One protocol, 154 pages | 2.5 s, 60 MB |
+| 4 large protocols at once, 1,033 pages | 6 s, about 260 MB for all processes together |
+| 95 protocols, 7,453 pages, 4 at a time | 41 s, none failed |
+
+Headings, first run on protocols never used while building (reference: the bookmarks in the PDF, which
+are hidden from the parser here, as are accessibility tags; in normal use both help):
+
+| | found | right level | right parent |
+| --- | --- | --- | --- |
+| Section numbers as published (6 files, 475 headings) | 97.7% | 95.3% | 93.1% |
+| Same files, numbers erased, contents page available | 98.3% | 93.6% | 91.0% |
+| Same files, numbers erased, contents page hidden too | 96.2% | 74.4% | 72.4% |
+| Files with few or no numbers (3 files, 92 bookmarks) | 69.6% | 60.9% | 57.8% |
+
+Level and parent are shares of the headings that were found. The last group is small, and its bookmarks include
+sentences and tick boxes that are not headings.
+
+## Known limits
+
+- Without numbers, contents page or bookmarks, headings that all look alike cannot be given levels.
+- Bold labels are sometimes taken for sub-headings, and a heading set as plain text can be missed.
+- Flow diagrams: the words are kept, their order and arrows are not. Extract the image.
+- Dense sideways tables and forms can have broken headers. Raised footnote marks can land before their text.
+- Paragraphs inside a table cell are joined into one line.
+- PDF strikethrough is not detected (it is in Word files, as `~~text~~`).
+- Fonts with a scrambled character map cannot be read without OCR; a warning names the pages.
+- Old `.doc` files must be saved as `.docx` first.
+
+## Development
+
+```
+pip install -e ".[dev]"
+pytest
+python bench/make_corpus.py corpus/synth && python bench/score.py corpus/synth
+python bench/headings_eval.py FILE.pdf ...      # with and without section numbers
+python bench/parallel.py 4 FILE.pdf ...         # time and total memory
+python bench/demo.py PDF_DIR OUT_DIR            # original pages beside the output (needs poppler, markdown-it-py)
+```

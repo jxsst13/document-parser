@@ -1,0 +1,93 @@
+# Design decisions
+
+Each entry gives the choice, what was rejected, the evidence, and the weak point. Entries marked **Judgement** rest on
+reasoning and not on a measurement.
+
+## 1. Rules and evidence instead of ML models
+
+- **Rejected:** layout models (Docling and similar), or an LLM per page.
+- **Evidence:** the target was 150 pages in under a minute, four documents at once within 2 GB, no GPU. This takes 2.5 s and
+  60 MB for 154 pages. A digital PDF already states exact positions, fonts and lines; a model guesses them back from pixels.
+- **Not measured:** Docling was not run side by side, because its models could not be downloaded in the build environment.
+  Docling now has an optional heading hierarchy setting, which addresses its flat headings but not its time or memory.
+- **Weak point:** scanned pages give nothing, and unusual layouts need a rule where a model might generalise.
+
+## 2. PDFium (`pypdfium2`) instead of PyMuPDF
+
+- **Rejected:** PyMuPDF, whose licence is AGPL or commercial, which matters inside a company product. pdfplumber and pdfminer.six
+  are pure Python and generally slower (**Judgement**, not benchmarked).
+- **Evidence:** PDFium is permissively licensed, is what Chrome uses, and gives characters, lines, fills and tags.
+- **Weak point:** it is not thread-safe, so parallel work needs processes. Everything above raw characters had to be written here.
+
+## 3. Heading levels from several kinds of evidence
+
+- **Choice:** section numbers, bookmarks, the indentation of the printed contents page, accessibility tags and typography are combined.
+  Styles learn their level from headings that have firmer evidence.
+- **Rejected:** ranking by font size alone, which fails when all levels look the same, and trusting numbers alone, which fails without them.
+- **Evidence:** on the same six unseen protocols, right level is 95.3% with numbers, 93.6% with the numbers erased, and
+  74.4% when the contents page is hidden as well. The contents page is what carries unnumbered documents.
+- **Weak point:** exactly that last case.
+
+## 4. Section numbers chosen as a sequence
+
+- **Choice:** find the best increasing chain through all numbered lines, rather than judge each line.
+- **Evidence:** list items, doses and cross-references look like section numbers one by one but break the order. A test covers a
+  wrong early number being outvoted.
+- **Weak point:** two documents bound in one file, each starting at 1, are handled only in simple cases.
+
+## 5. Tables from drawn lines first, aligned text second
+
+- **Choice:** build the grid from lines and shading, then fall back to columns of aligned text. Join tables across pages when columns match.
+- **Evidence:** all generated tables are exact (6,592 of 6,592 cells in the long file). On real, randomly picked tables checked by
+  eye, 7 of 12 were fully right; the general causes were fixed; a fresh pick then gave 9 of 12, with small flaws in the other three.
+- **Weak point:** 24 tables is a small sample. Dense sideways schedules and forms are the worst cases.
+
+## 6. One process per document, with limits
+
+- **Choice:** `parse_many` starts a fresh process per file, with a timeout and an address-space limit, and gets JSON back.
+- **Rejected:** threads (PDFium is not thread-safe), a reused pool (memory creeps up and one crash hurts others), and
+  pickle (a compromised child could run code in the parent).
+- **Evidence:** 95 real protocols, four at a time, none failed; about 260 MB at most for all processes together.
+- **Weak point:** about a tenth of a second to start each process (**Judgement**), and the memory limit works on Linux only.
+
+## 7. One model, several formats, JSON as the master
+
+- **Choice:** everything is rendered from one document tree. Conversion starts from JSON.
+- **Rejected:** Markdown as the master, which cannot hold pages, positions, merged cells or confidence.
+- **Choice within Markdown:** simple tables as pipes, merged cells as HTML, because pipes cannot express them.
+- **Judgement:** chunks are cut at section borders and carry their section path. No retrieval test was run, since search was out of scope.
+
+## 8. Word files read directly from their XML
+
+- **Rejected:** converting to PDF with LibreOffice, which is heavy and throws away Word's own heading levels; `python-docx`, which
+  hides numbering, text boxes and tracked changes.
+- **Weak point:** page numbers are not known in a Word file. It was tested mostly on generated files, not on a set of real ones.
+
+## 9. Redactions are respected
+
+- **Choice:** text under a black box is left out even when the file still contains it, and a warning lists the pages.
+- **Judgement:** a tool that feeds search should not reveal what the author meant to hide.
+
+## 10. Say so when the text cannot be trusted
+
+- **Choice:** warnings for scanned pages, unreadable fonts and cut-off pages. Symbol fonts are translated, since "≥" read as "³" changes a criterion.
+- **Weak point:** a font whose map is wrong but yields ordinary letters is not noticed.
+
+## How it was tested
+
+- 95 public protocols, in four groups. Later groups were first run unseen, and those first numbers are the ones reported.
+  After the last group's first run, fixes were made with some of those files in view: a contents page with two number columns,
+  names on a cover page, small "References" headings, a font wrongly decoded, line-by-line shading.
+  Its totals moved by at most 0.2 points.
+- "Numbers erased" means the test removes section numbers from every page before parsing. Bookmarks and accessibility tags
+  are hidden from the parser in every heading test, because the bookmarks are the answer key. In normal use they help.
+- Reference headings are the bookmarks inside the PDFs. Some bookmarks are sentences, so "found" is a lower bound. Extra
+  headings that are not bookmarked are not counted against the result; bold labels are the usual cause.
+- Two protocols that never had numbers were checked by hand: 28 of 36 headings found on the first run, 32 after the fixes.
+- 137 automated tests, 88% line coverage, on Python 3.9, 3.12 and 3.13.
+
+## Security
+
+- An independent review found 25 problems, 3 of them critical (all three lost or changed text). Each was fixed with a test, or is listed as a limit.
+- `pip-audit`: no known vulnerabilities in the dependency. `bandit`: nothing high; one medium, about Word XML. Files with a DTD, which such attacks need, are refused.
+- Page, cell, image and archive sizes are capped. Use `parse_many` for files from strangers.

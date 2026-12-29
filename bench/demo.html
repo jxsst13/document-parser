@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Protocol parser demo</title>
+<meta name="claude:search" content="Demo of a document parser: pages of public clinical study protocols shown beside the headings, lists and tables extracted from them, including four pages that come out wrong. Opens with accuracy, speed and memory figures. White page with black type and yellow marks. A side-by-side comparison or before and after report.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1a1a19);--ink:light-dark(#111,#f2f2ee);--soft:light-dark(#5a5a56,#b4b4ac);--plane:light-dark(#d8d8d4,#33332f);--pane:light-dark(#fff,#222220);--line:light-dark(#c4c4be,#4a4a45)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+section{padding:clamp(28px,4vw,60px) max(5vw,16px)}section>*{max-width:1240px;margin-inline:auto}
+.plane{background:var(--plane)}
+h1,h2,h3{font-weight:500;line-height:1.1;margin:0 0 .5em;text-wrap:balance}h1{font-size:clamp(32px,4.4vw,50px);max-width:19ch}h2{font-size:clamp(26px,3vw,36px)}h3{font-size:22px}
+p{max-width:68ch;margin:0 0 1em}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:clamp(24px,4vw,64px);align-items:end}
+.bars{display:grid;gap:18px}.bars div p{margin:0 0 4px}.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr) 3.4em;gap:10px;align-items:center;font-size:15px}
+.bar i{display:block;height:16px;background:var(--ink);width:var(--w)}.low i{background:#ffe600;outline:1px solid var(--ink)}.bar b{font-weight:500;text-align:right}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:24px}.facts b{display:block;font-size:34px;font-weight:500;line-height:1.1}.facts p{color:var(--soft);font-size:15px}
+article{margin-top:44px}article header p{margin-bottom:14px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+figure{margin:0}figcaption,.cap{font-size:14px;color:var(--soft);margin-bottom:6px}
+.plane figcaption,.plane .cap{color:var(--ink)}
+img{max-width:100%;display:block;border:1px solid var(--line);background:#fff}
+.md,pre,.outline{background:var(--pane);border:1px solid var(--line);padding:18px}
+.md{font-size:15px;line-height:1.45;max-height:900px;overflow:auto}.md h3,.md h4,.md h5,.md h6{font-weight:700;margin:1em 0 .35em}.md h3{font-size:22px}.md h4{font-size:18px}.md h5{font-size:16px}.md h6{font-size:15px}.md>:first-child{margin-top:0}
+.scroll{overflow-x:auto}table{border-collapse:collapse;font-size:13px}td,th{border:1px solid var(--line);padding:3px 6px;text-align:left;vertical-align:top}
+pre{font-size:13px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-height:560px;overflow:auto;margin:0}
+summary{cursor:pointer;padding:11px 0;font-weight:500}summary:focus-visible{outline:2px solid var(--ink)}
+.outline{list-style:none;margin:0 0 14px;font-size:15px}.outline li{padding-left:calc(var(--l)*1.4em);display:flex;justify-content:space-between;gap:12px}.outline small{color:var(--soft);font-size:13px}.outline .here{font-weight:700}
+@media(max-width:640px){.top,.pair{grid-template-columns:minmax(0,1fr)}.bar{grid-template-columns:6.2em minmax(0,1fr) 3.2em}}
+</style></head><body>
+<section class=plane><div class=top>
+<div><h1>Study protocols in, structured text out</h1>
+<p>Each pair below is one page of a public protocol from ClinicalTrials.gov and the library’s unedited output for it. Five show what it is built for. Four show where it still goes wrong.</p>
+<p>The bars show headings placed at the right level, out of those found, in 6 numbered protocols (475 headings) that were not used while building the library, on their first run. PDF bookmarks served as the answer key and were hidden from the parser.</p></div>
+<div class=bars>
+<div><p>Section numbers as published</p><div class=bar><span>Right level</span><span><i style="--w:95.3%"></i></span><b>95.3%</b></div></div>
+<div><p>Numbers erased, contents page available</p><div class=bar><span>Right level</span><span><i style="--w:93.6%"></i></span><b>93.6%</b></div></div>
+<div class=low><p>Numbers erased, contents page hidden too</p><div class=bar><span>Right level</span><span><i style="--w:74.4%"></i></span><b>74.4%</b></div></div>
+</div></div></section>
+<section><div class=facts><div><b>95 protocols</b><p>7,453 pages parsed in 41 seconds, four files at a time on a 4-core machine. None failed.</p></div><div><b>260 MB</b><p>About the most memory used for four large protocols at once (1,033 pages), all processes together. The limit was 2 GB.</p></div><div><b>9 of 12</b><p>Randomly picked tables fully right when checked by eye. The other three had small flaws. An earlier sample gave 7 of 12 and led to fixes.</p></div><div><b>32 of 36</b><p>Headings found in two protocols that never had numbers, after fixes made with those two files in view. The first run found 28.</p></div></div></section>
+<section><h2>What it gets right</h2><!--RIGHT--></section>
+<section class=plane><h2>Where it goes wrong</h2><!--WRONG--></section>
+</body></html>
