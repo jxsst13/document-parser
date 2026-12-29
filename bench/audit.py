@@ -35,7 +35,7 @@ def one(path, blind):
         for s in d.walk(): got.setdefault(key(s.title), []).append(s)
         from document_parser.headings import CAPTION
         real = [m for m in marks if not CAPTION.match(m[1])]
-        f = [(m, got[key(m[1])][0]) for m in real if key(m[1]) in got]
+        [(m, got[key(m[1])][0]) for m in real if key(m[1]) in got]
         # parent agreement: is the heading filed under the same parent as in the bookmarks?
         par, stack = {}, []
         for i, (l, t, p) in enumerate(real):

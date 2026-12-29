@@ -18,7 +18,7 @@ def run(path, strip, keep_toc=False):
     import pypdfium2 as P
     from document_parser import parse
     from document_parser.extract import Extractor, bookmarks
-    from document_parser.headings import CAPTION, NUMBER, norm, number_depth, strip_number
+    from document_parser.headings import CAPTION, norm, number_depth, strip_number
     from document_parser.layout import rows_of
     d = P.PdfDocument(path); marks = bookmarks(d); d.close()
     marks = [m for m in marks if not CAPTION.match(m[1]) and len(norm(strip_number(m[1]))) > 2]
@@ -51,7 +51,7 @@ def run(path, strip, keep_toc=False):
         def cut(self, i):
             p = page(self, i); drop = set()
             for r in rows_of(p.words):
-                t = " ".join(w.text for w in r)
+                " ".join(w.text for w in r)
                 if len(r) > 1 and re.fullmatch(r"(\d+|[A-Z])(\.\d+)*\.?", r[0].text) and any(n.startswith(norm(" ".join(w.text for w in r[1:]))[:25]) for n in names):
                     drop.add(id(r[0])); r[1].x0 = r[0].x0      # the title moves to where its number stood
             p.words = [w for w in p.words if id(w) not in drop]

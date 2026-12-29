@@ -61,7 +61,7 @@ def rows_of(words) -> list:
     # Fold small raised/lowered fragments into the neighbouring row they touch.
     merged = [False] * len(out)
     for i, r in enumerate(out):
-        size = max(w.style.size for w in r)
+        max(w.style.size for w in r)
         for j in (i + 1, i - 1, i + 2):
             if not 0 <= j < len(out) or merged[j]:
                 continue

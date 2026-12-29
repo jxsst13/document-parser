@@ -89,17 +89,19 @@ def to_markdown(doc, tables="auto", page_markers=False, base_level=1, include_ti
     return "\n\n".join(out) + "\n"
 
 
-def to_dict(doc) -> dict:
-    """JSON-ready tree."""
+def to_dict(doc, raw=False) -> dict:
+    """JSON-ready tree. raw=True keeps the internal superscript markers instead of writing ^x."""
+    txt = (lambda x: x.raw) if raw else (lambda x: x.text)
+
     def block(b):
         d = {"type": b.kind, "page": b.page, "bbox": [round(v, 1) for v in b.bbox] if b.bbox else None}
         if b.kind in ("paragraph", "list_item"):
-            d["text"] = b.text
+            d["text"] = txt(b)
             if b.kind == "list_item":
                 d.update(marker=b.marker, depth=b.depth)
         elif b.kind == "table":
-            d.update(caption=b.caption, pages=b.pages, n_rows=b.n_rows, n_cols=b.n_cols, header_rows=b.header_rows,
-                     cells=[{"row": c.row, "col": c.col, "rowspan": c.rowspan, "colspan": c.colspan, "text": c.text}
+            d.update(caption=b.caption, pages=b.pages, n_rows=b.n_rows, n_cols=b.n_cols, header_rows=b.header_rows, method=b.method,
+                     cells=[{"row": c.row, "col": c.col, "rowspan": c.rowspan, "colspan": c.colspan, "text": txt(c)}
                             for c in sorted(b.cells, key=lambda c: (c.row, c.col))])
         else:
             d.update(caption=b.caption, text=b.text, path=b.path)

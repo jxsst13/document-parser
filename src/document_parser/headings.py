@@ -17,7 +17,6 @@ import re
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
-from statistics import median
 
 from .layout import BULLET, rows_of
 from .extract import join_words
@@ -321,7 +320,7 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
     nm = _match(marks, live, n_pages)
     nt = _match(toc, live, n_pages)
     use_marks = nm >= 3 and nm >= .4 * len(marks) or bool(marks) and nm == len(marks)
-    toc_depth = max((e.level for e in toc if e.block is not None), default=0)
+    max((e.level for e in toc if e.block is not None), default=0)
     anchored = {}
     for src, es, ok in (("toc", toc, nt >= 3 or bool(toc) and nt == len(toc)), ("bookmark", marks, use_marks)):
         if ok:

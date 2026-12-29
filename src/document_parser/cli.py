@@ -54,7 +54,7 @@ def _results(stems, args):
         try:
             with open(p, encoding="utf-8") as f:
                 yield p, from_dict(json.load(f))
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
             yield p, ValueError(f"not a JSON file written by this tool ({type(e).__name__}: {e})")
     if len(fresh) == 1:
         try:

@@ -350,7 +350,8 @@ def _blocks(ls, body, leading, hy):
             first = l.words[0]
             starts = BULLET.match(first.text) and len(l.words) > 1 or LIST.match(first.text) and len(l.words) > 1 \
                 or re.match(r"^\d{1,2}(\.\d{1,2})+\.?$", first.text) and l.bold == p.bold and len(l.words) > 1 and l.x0 <= cur[0].x0 + 3
-            fits = p.x1 + (first.x1 - first.x0) + .5 * l.size < edge[id(p)]
+            cut = p.text[-1:] == "-" and p.text[-2:-1].isalpha() and l.text[:1].islower()      # mid-word: never the end
+            fits = not cut and p.x1 + (first.x1 - first.x0) + .5 * l.size < edge[id(p)]
             same = abs(l.size - p.size) <= .6 and l.bold == p.bold and l.underline == p.underline and l.color == p.color
             soft = abs(l.size - p.size) <= .6 and not (l.bold or p.bold or l.underline or p.underline)
             # A paragraph may open bold and continue plain, line by line, when nothing else separates it
@@ -360,8 +361,6 @@ def _blocks(ls, body, leading, hy):
                    or starts or not (same or soft or runon) or (fits and not (centred and same)))
             if brk:
                 flush()
-        if not cur:
-            pass
         cur.append(l)
     flush()
     # white space above, relative to normal leading

@@ -52,7 +52,7 @@ def from_dict(d) -> Document:
     """Rebuild a Document from to_dict()/JSON, so formats can be converted without re-parsing."""
     def block(b):
         bb, k = tuple(b.get("bbox") or ()), b["type"]
-        raw = _sup(b.get("text") or "")
+        raw = b.get("text") or ""
         if k == "paragraph":
             return Paragraph(b["page"], bb, raw)
         if k == "list_item":
@@ -60,8 +60,8 @@ def from_dict(d) -> Document:
         if k == "figure":
             return Figure(b["page"], bb, b.get("caption"), b.get("text") or "", b.get("path"))
         t = Table(b["page"], bb, b["n_rows"], b["n_cols"],
-                  [Cell(c["row"], c["col"], _sup(c["text"]), c["rowspan"], c["colspan"]) for c in b["cells"]],
-                  b["header_rows"], b.get("caption"), b["pages"])
+                  [Cell(c["row"], c["col"], c["text"], c["rowspan"], c["colspan"]) for c in b["cells"]],
+                  b["header_rows"], b.get("caption"), b["pages"], b.get("method", "ruled"))
         return t
 
     def section(s, parent):
@@ -73,10 +73,6 @@ def from_dict(d) -> Document:
     root.blocks = [block(b) for b in d["preamble"]]
     root.children = [section(s, root) for s in d["sections"]]
     return Document(root, d["title"], d["n_pages"], d["warnings"])
-
-
-def _sup(s):
-    return s       # superscripts are already spelled ^x in the dict form
 
 
 def _block_md(b):

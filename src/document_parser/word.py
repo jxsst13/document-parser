@@ -11,6 +11,7 @@ import os
 import posixpath
 import re
 import zipfile
+import zlib
 from collections import Counter
 from xml.etree import ElementTree as ET
 
@@ -45,8 +46,11 @@ class _Zip:
         info = self.z.getinfo(name)
         if info.file_size > limit or info.file_size > 5_000_000 and info.file_size > MAX_RATIO * max(1, info.compress_size):
             raise ValueError(f"{name} expands to {info.file_size} bytes; refusing to read it")
-        with self.z.open(info) as f:
-            data = f.read(limit + 1)
+        try:
+            with self.z.open(info) as f:
+                data = f.read(limit + 1)
+        except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, OSError) as e:
+            raise ValueError(f"damaged .docx file: {name}: {e}") from None
         if len(data) > limit:
             raise ValueError(f"{name} is larger than it claims; refusing to read it")
         return data
@@ -56,7 +60,8 @@ class _Zip:
         if data is None:
             return None
         # Word never writes a DTD; one here means an entity-expansion or external-entity attempt.
-        if re.search(rb"<!\s*(DOCTYPE|ENTITY)", data[:4096].replace(b"\x00", b""), re.I):
+        # (The whole part is searched: padding could push the declaration out of a fixed window.)
+        if re.search(rb"<!\s*(DOCTYPE|ENTITY)", data.replace(b"\x00", b"") if b"\x00" in data else data, re.I):
             raise ValueError(f"{name} contains a DTD; refusing to parse it")
         if W_STRICT[1:-1].encode() in data[:20000]:
             data = data.replace(W_STRICT[1:-1].encode(), W[1:-1].encode()).replace(
@@ -380,9 +385,9 @@ class _Reader:
             elif mark and mark[0].strip():
                 b.marker, b.ilvl = mark[0].strip(), il
             else:
-                m = re.match(r"^([•‣◦●○■□▪▫➢➤►✓❖·\uf0b7\uf0a7\uf0d8]|\(?(?:\d{1,2}|[a-z]|[ivx]{1,4})[.)])\s+", text)
+                m = re.match(r"^([-–•‣◦●○■□▪▫➢➤►✓❖·\uf0b7\uf0a7\uf0d8]|\(?(?:\d{1,2}|[a-z]|[ivx]{1,4})[.)])\s+", text)
                 if m and not level:
-                    b.marker, b.text = ("-" if BULLET.match(m.group(1)) else m.group(1)), text[m.end():]
+                    b.marker, b.text = ("-" if BULLET.match(m.group(1)) or m.group(1) in "-–" else m.group(1)), text[m.end():]
             self.out.append(b)
         if self.images != "ignore":
             for rid, alt in figs:
@@ -541,7 +546,7 @@ def _build(rd):
         doc_title = plain(title.text)
         title.dead, title.level = True, 0
     root = Section("", 0, 1)
-    stack, prev = [root], None
+    stack, _prev = [root], None
     items = [b for b in out if not getattr(b, "dead", False)]
     _attach_captions(items)
     # close level gaps the way the PDF side does

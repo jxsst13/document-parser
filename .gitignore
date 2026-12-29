@@ -1,6 +1,7 @@
-__pycache__/
 *.egg-info/
+.coverage
 .pytest_cache/
+/corpus/
+__pycache__/
 build/
 dist/
-/corpus/

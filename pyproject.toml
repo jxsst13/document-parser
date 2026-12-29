@@ -11,10 +11,17 @@ requires-python = ">=3.9"
 dependencies = ["pypdfium2>=5.0"]
 
 [project.optional-dependencies]
-dev = ["pytest", "python-docx"]
+dev = ["pytest", "pytest-cov", "PyYAML", "python-docx"]
 
 [project.scripts]
 document-parser = "document_parser.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+
+[tool.ruff]
+line-length = 200

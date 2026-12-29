@@ -27,9 +27,9 @@ def _child(conn, source, memory_mb, options):
             except (ImportError, ValueError, OSError):
                 pass                                 # Windows/macOS: no such limit
         from . import parse
-        from .export import to_dict
+        from .render import to_dict
         doc = parse(source, **options)
-        conn.send_bytes(b"D" + json.dumps(to_dict(doc), ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace"))
+        conn.send_bytes(b"D" + json.dumps(to_dict(doc, raw=True), ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace"))
     except MemoryError:
         conn.send_bytes(b"Eneeds more than the memory allowed for one document")
     except Exception as e:

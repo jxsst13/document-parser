@@ -535,7 +535,7 @@ def from_text(words, x0, x1, hlines=(), method="rules", min_cols=2, side=(), tur
     for k, (base, size, cells) in enumerate(grid):
         cont = False
         if out:
-            pb, ps, pc = out[-1][0], out[-1][1], out[-1][2]
+            pb, _ps, pc = out[-1][0], out[-1][1], out[-1][2]
             tight = base - pb < 1.45 * size
             ruled = any(pb < y < base - .3 * size for y in hlines)
             has_key = any(c[0] == 0 for c in cells)
