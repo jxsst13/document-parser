@@ -5,9 +5,10 @@ import os
 
 from .export import from_dict, to_chunks, to_json, to_jsonl, to_outline, to_yaml
 from .model import Cell, Document, Figure, ListItem, Paragraph, Section, Table
+from .pool import ParseError, parse_many
 
 __version__ = "0.1.0"
-__all__ = ["parse", "Document", "Section", "Paragraph", "ListItem", "Table", "Cell", "Figure",
+__all__ = ["parse", "parse_many", "ParseError", "Document", "Section", "Paragraph", "ListItem", "Table", "Cell", "Figure",
            "to_json", "to_yaml", "to_jsonl", "to_chunks", "to_outline", "from_dict"]
 
 
@@ -17,6 +18,9 @@ def parse(source, **options) -> Document:
     PDF options: password, images ("ignore" | "reference" | "extract"), image_dir,
     image_dpi, keep_headers, pages (iterable of 1-based page numbers).
     Word options: images, image_dir.
+
+    Safe to call from several threads, but PDFs are then parsed one after the other because PDFium
+    is not thread-safe. Use parse_many() to parse in parallel and to contain broken files.
     """
     if isinstance(source, (bytes, bytearray)):
         head = bytes(source[:1024])

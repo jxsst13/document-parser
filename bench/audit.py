@@ -59,7 +59,9 @@ def one(path, blind):
 
 if __name__ == "__main__":
     a = [x for x in sys.argv[1:] if x != "--blind"]
-    if len(a) == 1 and a[0].endswith(".pdf"):
+    if not a or not all(x.lower().endswith(".pdf") for x in a):
+        sys.exit("usage: audit.py [--blind] file.pdf ...")
+    if len(a) == 1:
         one(a[0], "--blind" in sys.argv)
     else:
         from concurrent.futures import ThreadPoolExecutor

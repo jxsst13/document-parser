@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import re
 from collections import Counter, defaultdict
 
@@ -132,17 +133,25 @@ def _join_lines(texts, hy):
     return s
 
 
+_PDFIUM = threading.Lock()          # PDFium is not thread-safe
+
+
 def parse_pdf(source, password=None, images="reference", image_dir=None, image_dpi=150,
               keep_headers=False, pages=None) -> Document:
     if images not in ("ignore", "reference", "extract"):
         raise ValueError("images must be 'ignore', 'reference' or 'extract'")
     if images == "extract" and not image_dir:
         raise ValueError("images='extract' needs image_dir")
-    doc = pdfium.PdfDocument(os.fspath(source) if isinstance(source, os.PathLike) else source, password=password)
-    try:
-        return _parse(doc, images, image_dir, image_dpi, keep_headers, pages)
-    finally:
-        doc.close()
+    if not 10 <= image_dpi <= 600:
+        raise ValueError("image_dpi must be between 10 and 600")
+    if isinstance(source, bytearray):
+        source = bytes(source)
+    with _PDFIUM:
+        doc = pdfium.PdfDocument(os.fspath(source) if isinstance(source, os.PathLike) else source, password=password)
+        try:
+            return _parse(doc, images, image_dir, image_dpi, keep_headers, pages)
+        finally:
+            doc.close()
 
 
 def _parse(doc, images, image_dir, dpi, keep_headers, only):
