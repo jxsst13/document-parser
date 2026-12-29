@@ -166,8 +166,18 @@ class Extractor:
         finally:
             tp.close()
 
+    def _glyph_ids(self, tp, font):
+        """Is the text of this font glyph ids, or readable with a stray control character in it?
+
+        Whichever reading has more of the common letters is the right one.
+        """
+        codes = [R.FPDFText_GetUnicode(tp, i) for i in range(min(R.FPDFText_CountChars(tp), MAX_CHARS))
+                 if self._font(R.FPDFText_GetTextObject(tp, i))[0] == font]
+        common = lambda k: sum(1 for u in codes if 32 < u + k < 128 and chr(u + k) in "etaoinsrETAOINSR")
+        return common(29) >= common(0)
+
     def _read_chars(self, tp, shifted=None):
-        shifted = set() if shifted is None else shifted
+        shifted = {} if shifted is None else shifted          # font -> does it hold glyph ids?
         raw_font = ""
         n = R.FPDFText_CountChars(tp)
         clipped, n = n > MAX_CHARS, min(n, MAX_CHARS)
@@ -199,14 +209,14 @@ class Extractor:
                 raw_font = self._font(getobj(tp, i))[0]
                 if u == 3:
                     if raw_font not in shifted:
-                        shifted.add(raw_font)
+                        shifted[raw_font] = self._glyph_ids(tp, raw_font)
                         return self._read_chars(tp, shifted)
                     cur, broke = None, True
                     continue
                 u += 29
                 raw_font = None
             obj = getobj(tp, i)
-            if shifted and raw_font is not None and self._font(obj)[0] in shifted:
+            if shifted and raw_font is not None and shifted.get(self._font(obj)[0]):
                 # glyphs 98 and up follow the MacRoman upper half
                 u = u + 29 if u < 98 else ord(bytes([u + 30]).decode("mac_roman")) if u < 226 else u
             if 0x7F <= u < 0xA0:
@@ -341,7 +351,7 @@ class Extractor:
                 hidden.update(map(id, under))
         gone = [b for b in p.black if b not in keep]
         if gone:
-            p.fills = [f for f in p.fills if f not in gone]
+            p.fills = [f for f in p.fills if f[:4] not in gone]
             p.words = [w for w in p.words if id(w) not in hidden]
         p.black = gone
 
@@ -471,7 +481,7 @@ class Extractor:
                 xs, ys = [z[0] for z in q], [z[1] for z in q]
                 bb = box(min(xs), min(ys), max(xs), max(ys))
                 if not self._rule(p, bb) and (bb[2] - bb[0]) * (bb[3] - bb[1]) < .7 * page_area:
-                    p.fills.append(bb)
+                    p.fills.append(bb + (r.value << 16 | g.value << 8 | b.value,))
                     if stroke.value == 0 and not see_through and max(r.value, g.value, b.value) < 45 and bb[3] - bb[1] > 5 and bb[2] - bb[0] > 5:
                         p.black.append(bb)
 

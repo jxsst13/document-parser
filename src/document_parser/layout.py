@@ -169,9 +169,10 @@ def split_row(row, gutters, gap_em=1.6) -> list:
     return segs
 
 
-BULLET = re.compile(r"^([•‣◦●○■□☐☑☒✗▪▫◆◇➢➤►✓❖–—\-*·\uf0b7\uf0a7\uf0d8\uf0a8\uf02d]|o)$")
+# "!" stands for the bullet of a Symbol font whose glyphs were renumbered
+BULLET = re.compile(r"^([!•‣◦●○■□☐☑☒✗▪▫◆◇➢➤►✓❖–—\-*·\uf0b7\uf0a7\uf0d8\uf0a8\uf02d]|o)$")
 # Bullets that carry no meaning of their own. Boxes, ticks and "*" do (a choice, a note), so they are kept.
-PLAIN = frozenset("•‣◦●○▪▫◆◇➢➤►❖–—-·o")
+PLAIN = frozenset("!•‣◦●○▪▫◆◇➢➤►❖–—-·o")
 NUM_MARK = re.compile(r"^(\(?(\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)]|\(\d{1,3}\)|(\d{1,3}|[A-Z])(\.\d{1,3})+\.?|\d{1,2}|[A-Z])$")
 
 

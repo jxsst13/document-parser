@@ -136,6 +136,35 @@ def _implied_columns(rules, vrules, words):
     return out
 
 
+def _join_shading(fills):
+    """One rectangle for shading that was painted line by line inside a cell.
+
+    The reader sees no border between two touching areas of one colour. That alone is no proof, since
+    a shaded table may be painted row by row; it is when the cell beside them runs across the seam.
+    """
+    by = defaultdict(list)
+    for f in sorted(set(fills), key=lambda f: f[1]):
+        by[f[4]].append(f)
+    out = []
+    for group in by.values():
+        done, tall = [], []
+        for f in group:
+            for k in range(len(done) - 1, max(-1, len(done) - 60), -1):
+                q, y = done[k], f[1]
+                if abs(q[3] - y) < 1.5 and abs(q[0] - f[0]) < 1.5 and abs(q[2] - f[2]) < 1.5 and any(
+                        o[1] < y - 4 and o[3] > y + 4 and (abs(o[0] - f[2]) < 8 or abs(o[2] - f[0]) < 8) for o in group):
+                    done[k] = (q[0], q[1], q[2], f[3], f[4])
+                    tall.append(k)
+                    break
+            else:
+                done.append(f)
+        for k in tall:                          # the short lines of text beside it end with the cell too
+            _, a, _, b, _ = done[k]
+            done = [(f[0], f[1], f[2], b, f[4]) if abs(f[1] - a) < 1.5 and a < f[3] < b - 1.5 else f for f in done]
+        out += done
+    return out
+
+
 def lattices(page) -> list:
     """Connected groups of crossing horizontal and vertical rules."""
     h, v = list(page.hrules), list(page.vrules)
@@ -146,7 +175,8 @@ def lattices(page) -> list:
              # a tall panel with nothing printed on it is background (Word's comment pane), not a cell
              and (f[3] - f[1] < .4 * page.height or any(f[0] <= w.x0 < f[2] and f[1] < w.y1 <= f[3] for w in page.words))]
     if len(fills) <= 3000:
-        for x0, y0, x1, y1 in fills:
+        fills = _join_shading(fills)
+        for x0, y0, x1, y1, _ in fills:
             h += [(y0, x0, x1), (y1, x0, x1)]
             v += [(x0, y0, y1), (x1, y0, y1)]
     if not h or not v or len(h) + len(v) > 12000:
@@ -603,6 +633,8 @@ def from_text(words, x0, x1, hlines=(), method="rules", min_cols=2, side=(), tur
     t = _tidy(cells, len(out), nc, xs, None, bold)
     if t is None or t.n_cols < min_cols:
         return None
+    if t.n_cols == 2 and all(c.col or not c.text or BULLET.match(c.text) for c in t.cells):
+        return None                         # a bulleted list
     if hlines:
         # everything above the second rule is header
         inner = sorted(hlines)[1:-1]

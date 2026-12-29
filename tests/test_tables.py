@@ -155,3 +155,32 @@ def test_tall_empty_panel_is_not_a_table():
 def test_pipe_rendering_escapes_and_folds_headers():
     t = Table(1, (), 3, 2, [Cell(0, 0, "A"), Cell(0, 1, "x|y"), Cell(1, 0, "A"), Cell(1, 1, "b\nc"), Cell(2, 0, "<b>"), Cell(2, 1, "2*3")], 2)
     assert table_markdown(t).split("\n") == ["| A | x\\|y / b<br>c |", "| --- | --- |", "| \\<b> | 2\\*3 |"]
+
+
+def test_redaction_bars_do_not_draw_a_table():
+    d = PDF().page().para(72, 80, LOREM).rect(72, 78 + 60, 300, 78 + 74).rect(120, 78 + 74, 300, 78 + 88).rect(200, 152, 300, 180)
+    d.para(72, 200, LOREM)
+    assert parse(d.build()).tables == []
+
+
+def test_shading_painted_line_by_line_is_one_cell():
+    grey = (.8, .9, 1)
+    d = PDF().page().para(72, 80, LOREM)
+    for k in range(3):
+        d.rect(72, 200 + 14 * k, 250, 214 + 14 * k, grey)
+    d.rect(250, 200, 350, 242, grey).rect(350, 200, 450, 242, grey)
+    d.line(72, 200, 450, 200).line(72, 242, 450, 242).line(72, 270, 450, 270)
+    for x in (72, 250, 350, 450):
+        d.line(x, 200, x, 270)
+    d.para(76, 211, ["Blood glucose and", "blood pressure", "(group 1)"], 9, lead=14 / 9).text(300, 225, "x", 9).text(400, 225, "x", 9)
+    d.text(76, 260, "Weight", 9).text(300, 260, "x", 9)
+    t, = parse(d.build()).tables
+    assert t.grid == [["Blood glucose and blood pressure (group 1)", "x", "x"], ["Weight", "x", ""]]
+
+
+def test_bulleted_list_in_a_box_is_a_list():
+    d = PDF().page().para(72, 80, LOREM).line(72, 180, 500, 180).line(72, 250, 500, 250)
+    for k, t in enumerate(["Removed one arm", "Clarified the text", "Updated references", "Fixed some errors"]):
+        d.text(76, 196 + 15 * k, "!").text(100, 196 + 15 * k, t)
+    r = parse(d.build())
+    assert r.tables == [] and "- Clarified the text" in r.to_markdown()

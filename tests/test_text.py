@@ -149,3 +149,8 @@ def test_same_result_every_time():
 def test_undecodable_font_is_reported():
     from document_parser.pdf import ODD
     assert ODD.findall("ᴤ꞉ok≥µ\ufffd") == ["ᴤ", "ꞏ"[:0] or "\ua789", "\ufffd"]
+
+
+def test_a_stray_control_character_does_not_turn_readable_text_into_glyph_ids():
+    d = PDF().page().para(72, 80, LOREM).text(72, 200, b"PROTOCOL\x03SUMMARY AND SYNOPSIS OF THE STUDY", 11, "b")
+    assert "SYNOPSIS OF THE STUDY" in parse(d.build()).to_markdown()
