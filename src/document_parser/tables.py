@@ -53,6 +53,22 @@ def _snap(vals, tol):
     return [sum(g) / len(g) for g in groups]
 
 
+def _drop_slivers(edges, rules, width, words):
+    """Merge edge pairs too close to hold text (double borders, shading inset by cell padding)."""
+    length = [0.0] * len(edges)
+    for c, a, b in rules:
+        length[min(range(len(edges)), key=lambda k: abs(edges[k] - c))] += b - a
+    out = [0]
+    for k in range(1, len(edges)):
+        a = edges[out[-1]]
+        if edges[k] - a < width and not any(p > a - 2 and q < edges[k] + 2 for p, q in words):
+            if out[-1] != 0 and (length[k] > length[out[-1]] or k == len(edges) - 1):
+                out[-1] = k
+        else:
+            out.append(k)
+    return [edges[k] for k in out]
+
+
 class Lattice:
     __slots__ = ("bbox", "h", "v", "fills")
 
@@ -90,6 +106,20 @@ def lattices(page) -> list:
     groups = {}
     for i in range(len(parent)):
         groups.setdefault(find(i), []).append(i)
+    # A redaction bar painted over some rows leaves the table in two pieces; put it back together.
+    if page.black and len(groups) > 1:
+        def extent(g):
+            ex = [(h[i][1], h[i][2], h[i][0], h[i][0]) if i < len(h) else
+                  (v[i - len(h)][0], v[i - len(h)][0], v[i - len(h)][1], v[i - len(h)][2]) for i in g]
+            return min(e[0] for e in ex), min(e[2] for e in ex), max(e[1] for e in ex), max(e[3] for e in ex)
+        ext = {k: extent(g) for k, g in groups.items()}
+        for bx in page.black:
+            near = [k for k, e in ext.items() if e[2] - e[0] > 60 and e[3] - e[1] > 8 and abs(e[0] - bx[0]) < 6 and abs(e[2] - bx[2]) < 6
+                    and e[1] < bx[3] + 6 and e[3] > bx[1] - 6]
+            for k in near[1:]:
+                if k in groups and near[0] in groups:
+                    groups[near[0]] += groups.pop(k)
+                    ext[near[0]] = extent(groups[near[0]])
     out = []
     for g in groups.values():
         gh = [h[i] for i in g if i < len(h)]
@@ -138,7 +168,26 @@ def _cell_text(words, vocab=None, side=(), turn=0):
     return s
 
 
-def from_lattice(lat, words, vocab=None, side=(), turn=0):
+def _split_damaged(rects, bucket, tilted, xs):
+    """Redaction deletes cell borders with the text; use the column grid to separate what is left."""
+    nr, nb, nt = [], [], []
+    for (i, j, r, c), b, q in zip(rects, bucket, tilted):
+        edges = xs[j + 1:j + c]
+        cols = {bisect_left(xs, (w.x0 + w.x1) / 2) - 1 for w in b}
+        clean = sum(1 for w in b if any(w.x0 + 1 < e < w.x1 - 1 for e in edges)) == 0
+        if c < 4 or len(cols) < 3 or not clean or any(
+                w.glue is False and v.x0 - w.x1 < .5 * w.style.size and bisect_left(xs, w.x0 + 1) != bisect_left(xs, v.x0 + 1)
+                for row in rows_of(b) for w, v in zip(row, row[1:])):
+            nr.append((i, j, r, c)); nb.append(b); nt.append(q)
+            continue
+        for k in range(j, j + c):
+            nr.append((i, k, r, 1))
+            nb.append([w for w in b if xs[k] < (w.x0 + w.x1) / 2 <= xs[k + 1]])
+            nt.append([])
+    return nr, nb, nt
+
+
+def from_lattice(lat, words, vocab=None, side=(), turn=0, damaged=False):
     """Ruled grid -> Table, or None when the drawing is not a table."""
     x0, y0, x1, y1 = lat.bbox
     hit = lambda w: x0 - 2 <= (w.x0 + w.x1) / 2 <= x1 + 2 and y0 - 2 <= (w.y0 + w.y1) / 2 <= y1 + 2
@@ -147,6 +196,8 @@ def from_lattice(lat, words, vocab=None, side=(), turn=0):
         return None, []
     xs = _snap([r[0] for r in lat.v] + [x0, x1], 3)
     ys = _snap([r[0] for r in lat.h] + [y0, y1], 2.5)
+    xs = _drop_slivers(xs, lat.v, 11, [(w.x0, w.x1) for w in inside])
+    ys = _drop_slivers(ys, lat.h, 4.5, ())
     nr, nc = len(ys) - 1, len(xs) - 1
     if nr < 1 or nc < 1 or nr * nc < 2 or nr * nc > 60000 or nc > 80:
         return None, inside
@@ -204,6 +255,8 @@ def from_lattice(lat, words, vocab=None, side=(), turn=0):
         j = min(max(bisect_left(xs, (w.x0 + w.x1) / 2) - 1, 0), nc - 1)
         i = min(max(bisect_left(ys, (w.y0 + w.y1) / 2) - 1, 0), nr - 1)
         tilted[slot[i, j]].append(w)
+    if damaged:
+        rects, bucket, tilted = _split_damaged(rects, bucket, tilted, xs)
     # Journal tables often have one vertical rule or none that reaches across: the drawn grid is
     # then much coarser than the text it holds, and the text alignment is the better witness.
     tall = max(len(rows_of(b)) for b in bucket)
@@ -506,6 +559,8 @@ def ruled_regions(page, words, taken):
             continue
         t = from_text(inside, min(r[1], min(w.x0 for w in inside)) - 1, max(r[2], max(w.x1 for w in inside)) + 1, ys, "rules", 2,
                       [w for w in page.side if ys[0] - 2 < w.y0 and w.y1 < ys[-1] and r[1] - 6 < w.x0 < r[2] + 6], page.turn)
+        if t is not None and t.n_cols == 2 and sum(1 for c in t.cells if c.col == 0 and re.match(r"^\d+(\.\d+)+\.?$", c.raw)) >= .5 * t.n_rows:
+            continue                        # numbered headings between rules
         if t is None or len(grp) < 3 and t.n_cols < 3:
             continue
         t.bbox = (r[1], ys[0], r[2], ys[-1])
@@ -606,6 +661,20 @@ def _header_plus(a, b):
     return {k: hb[k].raw[len(ha[k].raw):].strip() for k in ha}
 
 
+def _same_header(a, b):
+    """Rows of b that repeat a's header, even if the page break changed how its rows were cut."""
+    def bag(t, n):
+        return sorted(re.sub(r"\W+", "", w.lower()) for c in t.cells if c.row < n for w in c.raw.split())
+    for h in range(min(a.header_rows, a.n_rows - 1, 6), 0, -1):
+        want = bag(a, h)
+        if len(want) < 3:
+            continue
+        for k in range(1, min(b.n_rows, 8)):
+            if bag(b, k) == want and not any(c.row < k < c.row + c.rowspan for c in b.cells):
+                return k
+    return 0
+
+
 def can_stitch(a, b) -> bool:
     """Does table b continue table a from the page before?"""
     if not getattr(a, "xs", None) or not getattr(b, "xs", None):
@@ -648,6 +717,7 @@ def stitch(a, b):
     ra, rb = _row_texts(a, 6), _row_texts(b, 6)
     while skip < min(len(ra), len(rb), b.n_rows - 1) and ra[skip] == rb[skip] and any(ra[skip]):
         skip += 1
+    skip = max(skip, _same_header(a, b))
     if skip:
         a.header_rows = max(1, min(skip, a.n_rows - 1)) if skip > a.header_rows else a.header_rows
     body = [c for c in b.cells if c.row >= skip]

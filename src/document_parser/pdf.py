@@ -10,7 +10,7 @@ import pypdfium2 as pdfium
 from . import figures as F
 from .extract import Extractor, bookmarks, join_words
 from .headings import CAPTION, TocEntry, find_headings, norm, read_toc
-from .layout import BULLET, Line, page_lines, rows_of, strip_furniture
+from .layout import BULLET, Line, page_lines, rows_of, strip_furniture, strip_line_numbers
 from .model import Document, Figure, ListItem, Paragraph, Section, Table, plain
 from .tables import aligned_regions, can_stitch, from_lattice, lattices, ruled_regions, stitch
 
@@ -142,15 +142,19 @@ def parse_pdf(source, password=None, images="reference", image_dir=None, image_d
 
 
 def _parse(doc, images, image_dir, dpi, keep_headers, only):
-    ex = Extractor(doc, want_ink=True)
+    ex = Extractor(doc)
     wanted = range(len(doc)) if only is None else [i - 1 for i in only if 1 <= i <= len(doc)]
     pages = [ex.page(i) for i in wanted]
     warnings = []
     blank = [p.index + 1 for p in pages if not p.words and p.images]
     if blank:
         warnings.append(f"No text layer on {len(blank)} page(s) (scanned?): {_ranges(blank)}. OCR is out of scope.")
+    black = [p.index + 1 for p in pages if p.black]
+    if black:
+        warnings.append(f"Blacked-out areas on page(s) {_ranges(black)}; any text beneath them was left out.")
     marks = [TocEntry(t, "", 0, level=l, page=p) for l, t, p in bookmarks(doc)]
     lats = [lattices(p) for p in pages]
+    strip_line_numbers(pages)
     if not keep_headers:
         strip_furniture(pages, [[g.bbox for g in ls] for ls in lats])
     toc = read_toc(pages)
@@ -164,7 +168,7 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
         for lat in ls:
             if any(F.contains(d, lat.bbox) for d in drawings) or any(F.contains(t, lat.bbox) for t in taken):
                 continue
-            t, inside = from_lattice(lat, words, hy.vocab, p.side, p.turn)
+            t, inside = from_lattice(lat, words, hy.vocab, p.side, p.turn, bool(p.black))
             if t is None:
                 continue
             ids = set(map(id, inside))

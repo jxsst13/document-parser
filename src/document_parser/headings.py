@@ -255,7 +255,7 @@ def _match(entries, blocks, n_pages):
 
 def _caps(t):
     L = [c for c in t if c.isalpha()]
-    return len(L) > 3 and sum(c.isupper() for c in L) > .9 * len(L)
+    return len(L) > 3 and sum(c.isupper() for c in L) > .75 * len(L)
 
 
 def _family(t):
@@ -313,43 +313,53 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
                 if e.block is not None:
                     anchored[e.block] = (e.level, src)
     # -- 2. candidates
-    cand = []
-    last_num = ()
-    seen_nums = {()}
+    cand, numbered = [], []
     for i, b in enumerate(live):
         b.level, b.source, b.conf = 0, "", 0.0
         if b.item is not None or b.dead:
             continue
         depth = number_depth(b.text)
-        ok = i in anchored
-        styled = _looks_like_heading(b, body)
         m = NUMBER.match(b.text)
-        num = ()
-        if depth and m:
-            num = tuple(b_ for b_ in m.group(2).upper().rstrip(".").split("."))
-            while len(num) > 1 and num[-1] == "0":
-                num = num[:-1]
-            title = b.text[m.end():]
-            plausible = _follows(num, last_num, seen_nums)
-            if not ok:
-                if depth >= 2:
-                    ok = plausible and b.nlines <= 3 and len(b.text) < 200 and title[:1].isupper() and \
-                        not b.shared_row and b.text[-1] not in ".;,:" and (b.distinct or len(title) < 90)
-                else:
-                    ok = styled and (bool(m.group(1)) or plausible) and title[:1].isupper()
-            styled = False
-        elif b.tag and not ok and b.nlines <= 4 and not CAPTION.match(b.text):
+        if not depth or CAPTION.match(b.text):
+            continue
+        num = m.group(2).upper().rstrip(".").split(".")
+        while len(num) > 1 and num[-1] == "0":
+            num.pop()
+        title = b.text[m.end():]
+        styled = _looks_like_heading(b, body)
+        if i in anchored:
+            w = 4.0
+        elif not title[:1].isupper() or b.nlines > 3 or len(b.text) > 200 or b.shared_row:
+            continue
+        elif depth >= 2:
+            if b.text[-1] in ".;,:" and not styled or not b.distinct and len(title) > 110:
+                continue
+            w = 2.0 if styled else .8
+        elif styled:
+            w = 1.6
+        else:
+            continue
+        if m.group(1):                          # "Appendix 1" and "Section 1" count on their own
+            if styled or i in anchored:
+                b.depth = depth
+            continue
+        numbered.append((i, tuple(num), w))
+    chain = _number_chain(numbered)
+    nums = {i: len(n) for i, n, _ in numbered}
+    for i, b in enumerate(live):
+        if b.item is not None or b.dead:
+            continue
+        ok = i in anchored or i in chain or bool(b.depth)
+        if i in chain:
+            b.depth = nums[i]
+        if not ok and b.tag and b.distinct and b.nlines <= 4 and b.text[-1] not in ".;," and not CAPTION.match(b.text):
             ok = True
-        if ok and num:
-            seen_nums.add(num)
-            last_num = num
-        if not ok and styled:
+        if not ok and _looks_like_heading(b, body):
             if b.page == 0 and n_pages > 2 and not first_page_prose:
                 continue                             # cover page typography
             ok = True
         if ok:
             b.key = _key(b)
-            b.depth = depth if num and (len(num) > 1 or True) else 0
             cand.append(i)
     cand = _prune(live, cand, anchored)
     if not cand:
@@ -404,7 +414,11 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
             p = _score(b.key)
             above = [v[0] for k, v in known.items() if _score(k) > p + .3]
             if not above:
-                b.level, b.source, b.conf = 1, "style", .6
+                # Outranks every anchored style: spread such styles over the levels left above them.
+                room = max(1, min(v[0] for v in known.values()) - 1)
+                bigger = sorted({ranked[k] for k in rest if all(_score(j) <= _score(k) + .3 for j in known)})
+                b.level = min(room, bigger.index(ranked[b.key]) + 1) if ranked[b.key] in bigger else 1
+                b.source, b.conf = "style", .6
             else:
                 cur = _enclosing(live, cand, i, p)
                 b.level, b.source, b.conf = (cur or max(above)) + 1, "style", .6
@@ -424,30 +438,53 @@ def _enclosing(live, cand, i, p):
     return 0
 
 
-def _follows(num, last, seen):
-    """Could heading number `num` come next, given what we have seen?"""
-    if num in seen:
-        return False
-    if len(num) == 1:
-        if not last:
-            return num[0] in ("0", "1", "2", "A", "I")
-        if num[0].isdigit() and last[0].isdigit():
-            return 0 < int(num[0]) - int(last[0]) <= 2
-        return True
-    if not last:
-        return True
-    a, b = num, last
+def _order(num):
+    return tuple((0, int(x)) if x.isdigit() else (1, ord(x[0])) for x in num)
+
+
+def _step(last, num):
+    """Cost of `num` coming right after `last` in a table of sections; None = cannot."""
+    if last is None:
+        return 0 if num[0] in ("0", "1", "2", "A", "I") and all(x in ("1", "2") for x in num[1:]) else 1.5
+    if num in (("1",), ("1", "1"), ("0",)) and len(last) + int(last[0] != "1") > 1:
+        return 5                                    # a second document in the same file
+    a, b = _order(last), _order(num)
+    if b <= a:
+        return None
     k = 0
     while k < min(len(a), len(b)) and a[k] == b[k]:
         k += 1
-    if k >= len(a):
-        return False
-    if k == len(b):                       # going deeper
-        return len(a) - k <= 2 and all(x.isdigit() and int(x) <= 2 for x in a[k:])
-    x, y = a[k], b[k]
-    if x.isdigit() and y.isdigit():
-        return 0 < int(x) - int(y) <= 3 and all(z.isdigit() and int(z) <= 2 for z in a[k + 1:])
-    return k == 0 and x > y or y.isdigit()
+    tail = sum(1 for x in b[k + 1:] if x[1] > 2 and x[0] == 0)
+    if k == len(a):                                 # one level or more deeper
+        return .6 * (len(b) - k - 1) + (0 if b[k][1] <= 1 or b[k][0] else 1.0) + tail
+    jump = b[k][1] - a[k][1] if a[k][0] == b[k][0] else 1
+    return min(3.0, .8 * (jump - 1)) + .5 * max(0, len(b) - k - 1) + tail
+
+
+def _number_chain(items):
+    """Pick the numbered lines that together form one plausible sequence of section numbers.
+
+    Real section numbers only ever go up, while look-alikes (list items, cross references,
+    doses, a quoted table of amendments) break the order. Scoring whole sequences instead of
+    judging lines one by one lets a wrong early candidate be outvoted by what follows.
+    items: [(index, number tuple, weight)] in reading order -> set of accepted indexes
+    """
+    best = []                                       # (score, previous)
+    for n, (_, num, w) in enumerate(items):
+        top = (w - (_step(None, num) or 0), None)
+        for m in range(n - 1, max(-1, n - 400), -1):
+            c = _step(items[m][1], num)
+            if c is not None and best[m][0] + w - c > top[0]:
+                top = (best[m][0] + w - c, m)
+        best.append(top)
+    if not best:
+        return set()
+    n = max(range(len(best)), key=lambda k: best[k][0])
+    out = set()
+    while n is not None:
+        out.add(items[n][0])
+        n = best[n][1]
+    return out
 
 
 def _prune(live, cand, anchored):

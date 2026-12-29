@@ -280,3 +280,37 @@ def strip_furniture(pages, grids) -> int:
             removed += len(drop)
             p.words = [w for w in p.words if id(w) not in drop]
     return removed
+
+
+def strip_line_numbers(pages) -> int:
+    """Remove the 1, 2, 3 ... that some protocols print beside every line."""
+    hits = []
+    for p in pages:
+        for left in (True, False):
+            best = {}
+            for w in p.words:
+                if w.text.isdigit() and len(w.text) <= 5:
+                    best.setdefault(round((w.x1 if left else w.x0) / 4), []).append(w)
+            if not best:
+                continue
+            k = max(best, key=lambda k: len(best[k]))
+            col = sorted(best[k] + best.get(k + 1, []) + best.get(k - 1, []), key=lambda w: w.base)
+            if len(col) < 8:
+                continue
+            up = sum(1 for a, b in zip(col, col[1:]) if int(b.text) - int(a.text) in (1, 5))
+            if up < .9 * (len(col) - 1):
+                continue
+            ids = set(map(id, col))
+            rest = [w for w in p.words if id(w) not in ids]
+            edge = min(w.x0 for w in col) if not left else max(w.x1 for w in col)
+            if rest and sum(1 for w in rest if (w.x0 > edge if left else w.x1 < edge)) < .97 * len(rest):
+                continue
+            hits.append((p, ids, len(col)))
+            break
+    if len(hits) < 2 and len(pages) > 2:
+        return 0
+    if sum(n for _, _, n in hits) < 12 * len(hits):
+        return 0                               # short numbered lists or table keys
+    for p, ids, _ in hits:
+        p.words = [w for w in p.words if id(w) not in ids]
+    return sum(n for *_, n in hits)

@@ -17,15 +17,18 @@ from .model import SUP_OFF, SUP_ON
 
 BOLD = re.compile(r"bold|black|heavy|semibold|demi|[-,]bd|medi(?!um)|cmbx", re.I)
 ITALIC = re.compile(r"ital|obli|[-,]it\b|cmti", re.I)
+# Letters that, set alone in a symbol font, are list bullets
+SYMBOL_BULLET = {"x": "•", "y": "•", "z": "•", "\xb7": "•", "\xa7": "•", "\x83": "•", "\xd8": "•", "\xfc": "✓"}
 MAX_OBJECTS = 40000      # per page; beyond this the page is a plot, not a layout
 
 
 class Style:
-    __slots__ = ("size", "bold", "italic", "color", "font", "angle", "mcid")
+    __slots__ = ("size", "bold", "italic", "color", "font", "angle", "mcid", "symbol")
 
     def __init__(self, size, bold, italic, color, font, angle, mcid):
         self.size, self.bold, self.italic, self.color = size, bold, italic, color
         self.font, self.angle, self.mcid = font, angle, mcid
+        self.symbol = bool(re.search(r"symbol|wingding|dingbat", font, re.I))
 
 
 class Word:
@@ -41,12 +44,13 @@ class Word:
 
 class Page:
     __slots__ = ("index", "width", "height", "words", "hrules", "vrules", "fills", "ink",
-                 "images", "turn", "geom", "roles", "side")
+                 "images", "turn", "geom", "roles", "side", "black")
 
     def __init__(self, index, width, height):
         self.index, self.width, self.height = index, width, height
         self.words, self.hrules, self.vrules, self.fills = [], [], [], []
         self.ink, self.images = [], []       # boxes: vector drawing, raster images
+        self.black = []                      # near-black filled boxes: redactions or dark headers
         self.side = []                       # words at a right angle to the page (rotated headers)
         self.turn, self.geom = 0, None       # how to get back to PDF space
         self.roles = {}                      # marked-content id -> structure role
@@ -69,8 +73,8 @@ def _utf16(fn, *args):
 
 
 class Extractor:
-    def __init__(self, doc: pdfium.PdfDocument, want_ink=True):
-        self.doc, self.want_ink = doc, want_ink
+    def __init__(self, doc: pdfium.PdfDocument):
+        self.doc = doc
         self.fonts = {}
 
     # ---- fonts ---------------------------------------------------------
@@ -140,6 +144,7 @@ class Extractor:
         p.side = [wd for wd in p.words if wd.style.angle is not None and (wd.style.angle - turn) % 2]
         p.words = [wd for wd in p.words if wd.style.angle is None or wd.style.angle == turn]
         self._graphics(raw, p, box)
+        self._redact(p)
         self._roles(raw, p)
         return p
 
@@ -194,6 +199,8 @@ class Extractor:
             if y0 > y1:
                 y0, y1 = y1, y0
             ch = chr(u)
+            if st.symbol and u < 0x100:          # Symbol/Wingdings glyphs that lost their Unicode mapping
+                ch = SYMBOL_BULLET.get(ch, ch)
             if cur is not None:
                 # gap measured along the writing direction
                 a = st.angle
@@ -255,9 +262,29 @@ class Extractor:
             s = styles[key] = Style(*key)
         return s
 
+    @staticmethod
+    def _redact(p):
+        """Drop dark text under black boxes: a reader cannot see it, so neither should we repeat it."""
+        if not p.black:
+            return
+        hidden, keep = set(), []
+        for bb in p.black:
+            under = [w for w in p.words if bb[0] <= (w.x0 + w.x1) / 2 <= bb[2] and bb[1] <= w.base - .25 * w.style.size <= bb[3]]
+            light = [w for w in under if max(w.style.color >> 16, w.style.color >> 8 & 255, w.style.color & 255) > 120]
+            if light and len(light) >= .5 * len(under):
+                keep.append(bb)                 # white on black: a table header
+            else:
+                hidden.update(map(id, under))
+        gone = [b for b in p.black if b not in keep]
+        if gone:
+            p.fills = [f for f in p.fills if f not in gone]
+            p.words = [w for w in p.words if id(w) not in hidden]
+        p.black = gone
+
     # ---- graphics ------------------------------------------------------
     def _graphics(self, raw, p, box):
         objs = [0]
+        self.segments = 0
         l, b, r, t = (C.c_float() for _ in range(4))
         ident = (1, 0, 0, 1, 0, 0)
         page_area = p.width * p.height
@@ -286,9 +313,11 @@ class Extractor:
                         p.images.append(bb)
                     elif bb:
                         self._rule(p, bb)       # some producers draw rules as 1px images
-                elif kind == R.FPDF_PAGEOBJ_SHADING and self.want_ink:
+                elif kind == R.FPDF_PAGEOBJ_SHADING:
                     bb = bounds(o, m)
-                    if bb and (bb[2] - bb[0]) * (bb[3] - bb[1]) < .6 * page_area:
+                    if bb and self._thin(bb):
+                        self._rule(p, bb)       # and some paint them as gradients
+                    elif bb and (bb[2] - bb[0]) * (bb[3] - bb[1]) < .6 * page_area:
                         p.ink.append(bb)
                 elif kind == R.FPDF_PAGEOBJ_FORM and depth < 6:
                     fm = R.FS_MATRIX()
@@ -327,7 +356,8 @@ class Extractor:
             if not white:
                 self._rule(p, bb)
             return
-        if n > 400:
+        self.segments += n
+        if n > 5000 or self.segments > 60000:       # a plot: its outline is all we need
             p.ink.append(bb)
             return
         # Segment points are in the path's own space; bounds are not.
@@ -336,7 +366,7 @@ class Extractor:
             m = _mul((om.a, om.b, om.c, om.d, om.e, om.f), m)
         # Break the path into axis-aligned segments; anything else is drawing ink.
         x, y = C.c_float(), C.c_float()
-        segs, curved, start, last = [], False, None, None
+        segs, subs, curved, start, last = [], [], False, None, None
         for k in range(n):
             s = R.FPDFPath_GetPathSegment(o, k)
             ty = R.FPDFPathSegment_GetType(s)
@@ -345,8 +375,10 @@ class Extractor:
             pt = (m[0] * X + m[2] * Y + m[4], m[1] * X + m[3] * Y + m[5])
             if ty == R.FPDF_SEGMENT_MOVETO:
                 start = pt
+                subs.append([pt])
             elif ty == R.FPDF_SEGMENT_LINETO:
                 if last: segs.append((last, pt))
+                if subs: subs[-1].append(pt)
             else:
                 curved = True
             last = pt
@@ -363,20 +395,15 @@ class Extractor:
             for q in straight:
                 self._rule(p, q)
         elif fill.value and not white:
-            if len(straight) <= 5:
-                if (bb[2] - bb[0]) * (bb[3] - bb[1]) < .7 * page_area:
+            for q in subs:                      # often every border of a table in one path
+                if len(q) < 3:
+                    continue
+                xs, ys = [z[0] for z in q], [z[1] for z in q]
+                bb = box(min(xs), min(ys), max(xs), max(ys))
+                if not self._rule(p, bb) and (bb[2] - bb[0]) * (bb[3] - bb[1]) < .7 * page_area:
                     p.fills.append(bb)
-            else:                       # several thin rectangles in one path
-                subs, cur = [], []
-                for q in straight:
-                    cur.append(q)
-                    if len(cur) == 4:
-                        subs.append((min(z[0] for z in cur), min(z[1] for z in cur),
-                                     max(z[2] for z in cur), max(z[3] for z in cur)))
-                        cur = []
-                for q in subs:
-                    if not self._rule(p, q):
-                        p.fills.append(q)
+                    if stroke.value == 0 and max(r.value, g.value, b.value) < 45 and bb[3] - bb[1] > 5 and bb[2] - bb[0] > 5:
+                        p.black.append(bb)
 
     @staticmethod
     def _thin(bb):
@@ -431,6 +458,10 @@ def bookmarks(doc) -> list:
     return out
 
 
+# "1.0BACKGROUND": the gap after a section number is often too small to read as a space
+HEADNUM = re.compile(r"^(\d{1,2}(?:\.\d{1,2})+\.?|\d{1,2}\.)(?=[A-Z][A-Za-z]{2})")
+
+
 def join_words(words) -> str:
     """Words of one line, in x order -> text, with superscripts marked."""
     parts = []
@@ -442,4 +473,5 @@ def join_words(words) -> str:
             parts.append(" ")
         parts.append(t)
         prev = w
-    return "".join(parts).replace(SUP_OFF + SUP_ON, "").replace(SUP_OFF + " " + SUP_ON, " ")
+    s = "".join(parts).replace(SUP_OFF + SUP_ON, "").replace(SUP_OFF + " " + SUP_ON, " ")
+    return HEADNUM.sub(r"\1 ", s)
