@@ -58,6 +58,10 @@ class Slot:
         self.base = self.y0 + 6
 
 
+# Letters no ordinary document uses in bulk: phonetic blocks, private use, replacement characters.
+ODD = re.compile("[\u0250-\u02af\u1d00-\u1dff\u2c60-\u2c7f\ua700-\ua7ff\ue010-\uf8ff\ufffd]")
+
+
 def _underline(lines, page):
     if not page.hrules:
         return
@@ -152,6 +156,10 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
     black = [p.index + 1 for p in pages if p.black]
     if black:
         warnings.append(f"Blacked-out areas on page(s) {_ranges(black)}; any text beneath them was left out.")
+    odd = [p.index + 1 for p in pages if len(ODD.findall(t := "".join(w.text for w in p.words))) > max(15, .02 * len(t))]
+    if odd:
+        warnings.append(f"Unreadable characters on page(s) {_ranges(odd)}: a font in the file maps its letters to the "
+                        "wrong characters, so copying text from any viewer gives the same result.")
     marks = [TocEntry(t, "", 0, level=l, page=p) for l, t, p in bookmarks(doc)]
     lats = [lattices(p) for p in pages]
     strip_line_numbers(pages)

@@ -25,7 +25,7 @@ from .model import SUP_ON, plain
 
 CAPTION = re.compile(r"^(supplement(ary|al)\s+)?(table|figure|fig\.?|exhibit|listing|scheme|algorithm)\s*"
                      r"([A-Z]?\d+([.\-–]\d+)*[a-z]?|[A-Z]|[IVX]+)\b\s*([.:|–—-]|$|\s+\S)", re.I)
-NUMBER = re.compile(r"^(?:(section|appendix|annex|chapter|attachment)\s+)?((?:\d{1,3}|[A-Z])(?:\.\d{1,3})*)([.):]?)(?:\s+(?=\S)|$)", re.I)
+NUMBER = re.compile(r"^(?:(section|appendix|annex|chapter|attachment)\s+)?((?:\d{1,3}|[A-Z])(?:\.\d{1,3})*(?:(?<=\d)\.[a-z](?=[.\s):]))?)([.):]?)(?:\s+(?=\S)|$)", re.I)
 ROMAN = re.compile(r"^(?=[IVX])(X{0,3}(IX|IV|V?I{0,3}))\.\s+\S")
 LETTER = re.compile(r"^[A-Z]\.\s+\S")
 CONTENTS = re.compile(r"^(table\s+of\s+contents?|contents|(list|table)\s+of\s+(in-?text\s+)?(tables?|figures?|appendices|attachments|tables\s+and\s+figures|abbreviations.*))(\s*\(?(continued|cont.?d?)\)?)?:?$", re.I)
@@ -378,10 +378,15 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
     if not cand:
         return
     # -- 3. levels from anchors
-    # A handful of numbered lines in an unnumbered document are strays, not a numbering scheme.
-    deep = sum(1 for i in cand if live[i].depth)
-    if deep < 5 and deep < .3 * len(cand):
-        for i in cand:
+    # Numbers rule the document only if they run through it. A handful of numbered lines, or a
+    # numbered attachment at the back, says nothing about the headings around it.
+    deep = [i for i in cand if live[i].depth]
+    span = live[deep[-1]].page - live[deep[0]].page + 1 if deep else 0
+    local = {}
+    if deep and len(deep) < .3 * len(cand) and (len(deep) < 5 or span < .4 * n_pages):
+        for i in deep:
+            if i not in anchored:
+                local[i] = live[i].depth
             live[i].depth = 0
     multi = any(live[i].depth > 1 for i in cand)
     if not multi:
@@ -442,7 +447,16 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
             else:
                 cur = _enclosing(live, cand, i, p)
                 b.level, b.source, b.conf = (cur or max(above)) + 1, "style", .6
-    _close_gaps(live, cand)
+    base = None
+    for n, i in enumerate(cand):                 # a local numbering hangs under the heading it follows
+        b = live[i]
+        if i in local:
+            if base is None:
+                base = live[cand[n - 1]].level if n else 0
+            b.level, b.source, b.conf = base + local[i], "number", .8
+        elif base is not None and b.level <= base:
+            base = None
+    _close_gaps(live, cand, not local and any(live[i].source == "number" for i in cand))
 
 
 def _refine(live, listed, anchored):
@@ -624,11 +638,15 @@ def _rank_styles(live, cand):
     for a, b in zip(seq, seq[1:]):
         if a in rank and b in rank and rank[a] < rank[b]:
             inside[a, b] += 1
+    parts = Counter(live[i].key for i in cand if re.match(r"(part|volume|module|book|unit)\b", live[i].text, re.I))
     out, lv, tier = {}, 0, []
     for n, k in enumerate(order):
         near = n > 0 and above(order[n - 1], k) < .8 and not stacked[order[n - 1], k]
         # A rare style that never contains the next one is its sibling, not its parent.
-        sibling = n > 0 and all(count[t] <= .2 * count[k] and not inside[t, k] for t in tier)
+        # Two or three uses in a long document are a cover or annex title rather than a tier, unless
+        # they say so themselves ("Part A").
+        sibling = n > 0 and all(count[t] <= .2 * count[k] and (not inside[t, k] or count[t] <= 3 and not parts[t])
+                                for t in tier)
         if n == 0 or not (near or sibling):
             lv += 1
             tier = []
@@ -639,11 +657,11 @@ def _rank_styles(live, cand):
     return out
 
 
-def _close_gaps(live, cand):
+def _close_gaps(live, cand, numbered):
     """No level that no heading uses; no heading more than one deeper than its parent."""
     used = sorted({live[i].level for i in cand})
     remap = {l: n + 1 for n, l in enumerate(used)}
-    if any(live[i].source == "number" for i in cand):
+    if numbered:
         remap = {l: l for l in used}
     stack = []
     for i in cand:

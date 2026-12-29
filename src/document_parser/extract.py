@@ -371,6 +371,8 @@ class Extractor:
         if not bb or bb[2] < 0 or bb[0] > p.width or bb[3] < 0 or bb[1] > p.height:
             return
         r, g, b, a = C.c_uint(), C.c_uint(), C.c_uint(), C.c_uint()
+        if bb[3] - bb[1] > .96 * p.height:
+            return                                   # page background, comment pane, crop marks
         white = False
         if (R.FPDFPageObj_GetStrokeColor if stroke.value else R.FPDFPageObj_GetFillColor)(o, r, g, b, a):
             white = min(r.value, g.value, b.value) > 250 or a.value < 8

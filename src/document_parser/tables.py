@@ -80,7 +80,9 @@ def lattices(page) -> list:
     """Connected groups of crossing horizontal and vertical rules."""
     h, v = list(page.hrules), list(page.vrules)
     # Shaded cells give edges even when no line is drawn.
-    fills = [f for f in page.fills if f[2] - f[0] > 6 and f[3] - f[1] > 6]
+    fills = [f for f in page.fills if f[2] - f[0] > 6 and f[3] - f[1] > 6
+             # a tall panel with nothing printed on it is background (Word's comment pane), not a cell
+             and (f[3] - f[1] < .4 * page.height or any(f[0] <= w.x0 < f[2] and f[1] < w.y1 <= f[3] for w in page.words))]
     if len(fills) <= 3000:
         for x0, y0, x1, y1 in fills:
             h += [(y0, x0, x1), (y1, x0, x1)]
