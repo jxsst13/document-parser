@@ -7,7 +7,7 @@ FONTS = {"r": "Helvetica", "b": "Helvetica-Bold", "i": "Helvetica-Oblique", "t":
 class PDF:
     def __init__(self, width=612, height=792):
         self.w, self.h = width, height
-        self.pages, self.marks = [], []
+        self.pages, self.marks, self.links = [], [], []
 
     def page(self, rotate=0):
         self.pages.append(([], rotate))
@@ -55,6 +55,12 @@ class PDF:
                     self.text(xs[j] + pad, ys[i] + size + 3, c, size)
         return self
 
+    def link(self, x0, y0, x1, y1, page=None, y=0, url=None, on=0):
+        """A clickable area on page `on` (the first is 0), to a height on another page or to an address."""
+        to = f"/A << /S /URI /URI ({url}) >>".replace("(b)", "\\(b\\)") if url else (page, self.h - y)
+        self.links.append((on, (x0, self.h - y1, x1, self.h - y0), to))
+        return self
+
     def bookmark(self, level, title, page):
         self.marks.append((level, title, page))
         return self
@@ -70,10 +76,16 @@ class PDF:
         im = add(b"<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n" % len(px) + px + b"\nendstream")
         res = "<< /Font << " + " ".join(f"/{k} {n} 0 R" for k, n in fonts.items()) + f" >> /XObject << /Im {im} 0 R >> >>"
         kids = []
-        for ops, rot in self.pages:
+        first = len(objs) + len(self.links) + 2          # page objects follow, two objects each
+        areas = {}
+        for n, r, to in self.links:
+            to = to if isinstance(to, str) else f"/Dest [{first + 2 * (to[0] - 1)} 0 R /XYZ 0 {to[1]} 0]"
+            areas.setdefault(n, []).append(add(f"<< /Type /Annot /Subtype /Link /Rect [{r[0]} {r[1]} {r[2]} {r[3]}] {to} >>".encode()))
+        for n, (ops, rot) in enumerate(self.pages):
+            annots = " /Annots [" + " ".join(f"{a} 0 R" for a in areas[n]) + "]" if n in areas else ""
             data = zlib.compress(b"\n".join(ops))
             c = add(b"<< /Filter /FlateDecode /Length %d >>\nstream\n" % len(data) + data + b"\nendstream")
-            kids.append(add(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {self.w} {self.h}] /Rotate {rot} /Resources {res} /Contents {c} 0 R >>".encode()))
+            kids.append(add(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {self.w} {self.h}] /Rotate {rot} /Resources {res} /Contents {c} 0 R{annots} >>".encode()))
         outline = ""
         if self.marks:
             root = len(objs) + 1

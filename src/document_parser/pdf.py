@@ -11,6 +11,7 @@ import pypdfium2 as pdfium
 from . import figures as F
 from .extract import MAX_CHARS, Extractor, bookmarks, join_words
 from .headings import CAPTION, TocEntry, find_headings, norm, read_toc
+from .links import attach_pdf, finish, slugs
 from .layout import BULLET, PLAIN, Line, page_lines, rows_of, strip_furniture, strip_line_numbers
 from .model import Document, Figure, ListItem, Paragraph, Section, Table, plain
 from .tables import aligned_regions, can_stitch, flatten, from_lattice, lattices, ruled_regions, stitch, _sideways
@@ -251,6 +252,7 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
             for l in ordered:
                 l.role = p.roles.get(l.words[0].style.mcid)
         lines_by_page.append(_place(ordered, [Slot(t, p.index) for t in slots], gutters))
+        p.links = [(t, a, url, to) for ws, a, url, to in p.links if (t := join_words(ws).strip(" ,;:.)(]["))]
         p.words = p.side = p.flipped = None if images != "extract" else []
         p.hrules = p.vrules = p.fills = p.ink = ()
 
@@ -291,6 +293,9 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
     find_headings(blocks, body, marks, toc, len(doc), prose0)
     root = _assemble(blocks, title, body, hy)
     d = Document(root, title, len(doc), warnings)
+    slugs(d)
+    attach_pdf(d, pages)
+    finish(d)
     if images == "extract":
         F.save(doc, d, {p.index: p for p in pages}, image_dir, dpi)
     return d

@@ -73,6 +73,18 @@ reasoning and not on a measurement.
 - **Choice:** warnings for scanned pages, unreadable fonts and cut-off pages. Symbol fonts are translated, since "≥" read as "³" changes a criterion.
 - **Weak point:** a font whose map is wrong but yields ordinary letters is not noticed.
 
+## 11. Links: a missing one is better than a wrong one
+
+- **Choice:** clickable links win. A printed reference is linked only when exactly one section has the number and the words around it do
+  not name another document ("Section 5 of the Investigator Brochure", "ICH E6, Section 8").
+- **Choice:** when a clickable link shows a section number, the number picks the heading. Many files aim links only at the top of a page
+  or slightly too high, and going by position alone picked a neighbouring heading in some cases.
+- **Evidence:** in 95 protocols, 2,917 clickable links between sections, 2,666 printed references and 373 web addresses were kept. Only 41 of the 95 have
+  any clickable internal link, so printed references matter. In a read-through of about 100 printed references, four kinds of mistake
+  were found and three fixed; the fourth is a wrong number in the source document.
+- **Choice:** only `http`, `https` and `mailto` addresses are kept, and at most 400 links per paragraph, so that a hostile file cannot inject scripts or cost minutes.
+- **Weak point:** Word links were tested on generated files only.
+
 ## How it was tested
 
 - 95 public protocols, in four groups. Later groups were first run unseen, and those first numbers are the ones reported.
@@ -84,7 +96,7 @@ reasoning and not on a measurement.
 - Reference headings are the bookmarks inside the PDFs. Some bookmarks are sentences, so "found" is a lower bound. Extra
   headings that are not bookmarked are not counted against the result; bold labels are the usual cause.
 - Two protocols that never had numbers were checked by hand: 28 of 36 headings found on the first run, 32 after the fixes.
-- 137 automated tests, 88% line coverage, on Python 3.9, 3.12 and 3.13.
+- 159 automated tests, 88% line coverage, on Python 3.9, 3.12 and 3.13.
 
 ## Security
 

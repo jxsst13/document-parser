@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 import re
 
-from .model import Cell, Document, Figure, ListItem, Paragraph, Section, Table
+from .links import slugs
+from .model import Cell, Document, Figure, Link, ListItem, Paragraph, Section, Table, plain
 from .render import _md, table_markdown, to_dict, to_markdown
 
 
@@ -50,35 +51,41 @@ def to_yaml(doc) -> str:
 
 def from_dict(d) -> Document:
     """Rebuild a Document from to_dict()/JSON, so formats can be converted without re-parsing."""
+    def refs(x):
+        return [Link(l["text"], l.get("url", ""), l.get("section", ""), l.get("source", "link")) for l in x.get("links", ())]
+
     def block(b):
         bb, k = tuple(b.get("bbox") or ()), b["type"]
         raw = b.get("text") or ""
         if k == "paragraph":
-            return Paragraph(b["page"], bb, raw)
+            return Paragraph(b["page"], bb, raw, refs(b))
         if k == "list_item":
-            return ListItem(b["page"], bb, raw, b["marker"], b["depth"])
+            return ListItem(b["page"], bb, raw, b["marker"], b["depth"], refs(b))
         if k == "figure":
             return Figure(b["page"], bb, b.get("caption"), b.get("text") or "", b.get("path"))
         t = Table(b["page"], bb, b["n_rows"], b["n_cols"],
-                  [Cell(c["row"], c["col"], c["text"], c["rowspan"], c["colspan"]) for c in b["cells"]],
+                  [Cell(c["row"], c["col"], c["text"], c["rowspan"], c["colspan"], refs(c)) for c in b["cells"]],
                   b["header_rows"], b.get("caption"), b["pages"], b.get("method", "ruled"),
                   [(r["page"], tuple(r["bbox"])) for r in b.get("regions", ())])
         return t
 
     def section(s, parent):
-        n = Section(s["title"], s["level"], s["page"], tuple(s.get("bbox") or ()), s.get("level_source", ""), s.get("confidence", 1.0), parent=parent)
+        n = Section(s["title"], s["level"], s["page"], tuple(s.get("bbox") or ()), s.get("level_source", ""), s.get("confidence", 1.0), parent=parent, id=s.get("id", ""))
         n.blocks = [block(b) for b in s["blocks"]]
         n.children = [section(c, n) for c in s["children"]]
         return n
     root = Section("", 0, 1)
     root.blocks = [block(b) for b in d["preamble"]]
     root.children = [section(s, root) for s in d["sections"]]
-    return Document(root, d["title"], d["n_pages"], d["warnings"])
+    doc = Document(root, d["title"], d["n_pages"], d["warnings"])
+    if any(not s.id for s in doc.walk()):            # written by an older version
+        slugs(doc)
+    return doc
 
 
 def _block_md(b):
     if b.kind == "table":
-        return (f"**{_md(b.caption)}**\n\n" if b.caption else "") + table_markdown(b)
+        return (f"**{_md(b.caption)}**\n\n" if b.caption else "") + table_markdown(b, links=False)
     if b.kind == "list_item":
         return "  " * b.depth + (b.marker if re.match(r"^\d+[.)]$", b.marker) else "- " + (b.marker if b.marker != "-" else "")).rstrip() + " " + _md(b.raw)
     if b.kind == "figure":
@@ -108,20 +115,36 @@ def _table_parts(t, limit):
 
 
 def to_chunks(doc, max_chars=4000) -> list:
-    """Section-aligned pieces for search or RAG. Each knows its breadcrumb path and pages."""
+    """Section-aligned pieces for search or RAG. Each knows its breadcrumb path and pages.
+
+    refs lists what the piece links to: {"text", "section_id", "path"} for a section of this
+    document (section_id is that of the pieces it consists of) or {"text", "url"}.
+    """
     out = []
+    byid = {s.id: s for s in doc.walk() if s.id}
+
+    def refs(held):
+        got = {}
+        for l in held:
+            if l.section in byid:
+                got.setdefault((l.text, l.section), {"text": l.text, "section_id": l.section, "path": byid[l.section].path})
+            elif l.url:
+                got.setdefault((l.text, l.url), {"text": l.text, "url": l.url})
+        return list(got.values())
     for sec in doc.root.walk():
-        buf, size, pages, kinds = [], 0, set(), set()
+        buf, size, pages, kinds, held = [], 0, set(), set(), []
         first = [len(out)]
 
         def flush():
             nonlocal size
             if buf:
-                path = sec.path
-                out.append({"id": len(out), "path": path, "title": sec.title or doc.title or "", "level": sec.level,
+                path, text = sec.path, "\n\n".join(buf)
+                bare = plain(re.sub(r"</?sup>|\\", "", text))
+                out.append({"id": len(out), "section_id": sec.id, "path": path, "title": sec.title or doc.title or "", "level": sec.level,
                             "page_start": min(pages), "page_end": max(pages), "types": sorted(kinds),
-                            "part": len(out) - first[0] + 1, "text": "\n\n".join(buf)})
-                buf.clear(); pages.clear(); kinds.clear()
+                            "part": len(out) - first[0] + 1, "text": text,
+                            "refs": refs(l for l in held if re.sub(r"[\^\\]", "", l.text) in bare)})
+                buf.clear(); pages.clear(); kinds.clear(); held.clear()
                 size = 0
         for b in sec.blocks:
             parts = _table_parts(b, max_chars) if b.kind == "table" else _split(_block_md(b), max_chars)
@@ -132,6 +155,7 @@ def to_chunks(doc, max_chars=4000) -> list:
                 size += len(p)
                 pages.update(b.pages if b.kind == "table" and b.pages else [b.page])
                 kinds.add(b.kind)
+                held += [l for x in (b.cells if b.kind == "table" else [b] if b.kind != "figure" else ()) for l in x.links]
         flush()
         if sec.level and not sec.blocks and not sec.children:      # the heading is all there is: "5.1 Age over 18"
             buf.append(_md(sec.title))

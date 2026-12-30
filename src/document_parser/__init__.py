@@ -4,11 +4,11 @@ from __future__ import annotations
 import os
 
 from .export import from_dict, to_chunks, to_json, to_jsonl, to_outline, to_yaml
-from .model import Cell, Document, Figure, ListItem, Paragraph, Section, Table
+from .model import Cell, Document, Figure, Link, ListItem, Paragraph, Section, Table
 from .pool import ParseError, parse_many
 
 __version__ = "0.1.0"
-__all__ = ["parse", "parse_many", "ParseError", "Document", "Section", "Paragraph", "ListItem", "Table", "Cell", "Figure",
+__all__ = ["parse", "parse_many", "ParseError", "Document", "Section", "Paragraph", "ListItem", "Link", "Table", "Cell", "Figure",
            "to_json", "to_yaml", "to_jsonl", "to_chunks", "to_outline", "from_dict"]
 
 

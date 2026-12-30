@@ -21,7 +21,7 @@ def render(doc, fmt, args):
         return to_yaml(doc)
     if fmt == "jsonl":
         return to_jsonl(doc, args.chunk_chars)
-    md = to_markdown(doc, tables=args.tables, page_markers=args.page_markers, relative_to=args.output)
+    md = to_markdown(doc, tables=args.tables, page_markers=args.page_markers, links=args.links, relative_to=args.output)
     return md if fmt == "md" else to_outline(doc, md)
 
 
@@ -74,6 +74,7 @@ def main(argv=None) -> int:
     ap.add_argument("--images", choices=["ignore", "reference", "extract"], default="reference")
     ap.add_argument("--tables", choices=["auto", "pipe", "html"], default="auto")
     ap.add_argument("--page-markers", action="store_true", help="add <!-- page N --> comments to Markdown")
+    ap.add_argument("--no-links", dest="links", action="store_false", help="leave links out of Markdown (JSON and chunks keep them)")
     ap.add_argument("--chunk-chars", type=int, default=4000)
     ap.add_argument("-j", "--jobs", type=int, default=min(4, os.cpu_count() or 1), help="documents parsed at the same time (default %(default)s)")
     ap.add_argument("--timeout", type=float, default=300, help="seconds allowed per document when parsing several (default %(default)s)")

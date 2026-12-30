@@ -18,8 +18,9 @@ from xml.etree import ElementTree as ET
 from . import symbols
 from .headings import CAPTION, CONTENTS, find_headings
 from .layout import PLAIN
+from .links import clean_url, finish, holders, slugs
 from .tables import flatten
-from .model import SUP_OFF, SUP_ON, Cell, Document, Figure, ListItem, Paragraph, Section, Table, plain
+from .model import Link, SUP_OFF, SUP_ON, Cell, Document, Figure, ListItem, Paragraph, Section, Table, plain
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 W_STRICT = "{http://purl.oclc.org/ooxml/wordprocessingml/main}"
@@ -258,6 +259,7 @@ class _P:
         self.air, self.source, self.conf, self.body_size, self.marker = True, "", 0., size, None
         self.nlines = 1 + len(text) // 95
         self.ilvl, self.style, self.notes = 0, "", ()
+        self.names, self.linked = (), ()
         self.distinct = False
 
 
@@ -273,16 +275,20 @@ class _Reader:
         self.base = base
         self.styles = _Styles(zf.xml(f"{base}/styles.xml"))
         self.nums = _Numbering(zf.xml(f"{base}/numbering.xml"))
-        self.rels = {}
+        self.rels, self.urls = {}, {}
         rr = zf.xml(f"{base}/_rels/{posixpath.basename(main)}.rels")
         for r in rr if rr is not None else ():
             if r.get("TargetMode") != "External":
                 self.rels[r.get("Id")] = r.get("Target", "")
+            else:
+                self.urls[r.get("Id")] = clean_url(r.get("Target", ""))
         self.page = 1
         self.out = []                 # _P | Table | Figure
         self.saved, self.spent = {}, 0
+        self.names, self.linked = [], []   # bookmarks and (words, url, bookmark) met since the last paragraph
         self.fields = []              # stack of open fields; True while inside a contents field
         self.warnings = []
+        self.cell_links, self.cell_names = [], []
         self.notes = {}
         for kind in ("footnote", "endnote"):
             root = zf.xml(f"{base}/{kind}s.xml")
@@ -290,12 +296,27 @@ class _Reader:
                 if n.get(W + "type") in (None, "normal"):
                     self.notes[kind, n.get(W + "id")] = " ".join(self.runs(p)[0].strip() for p in n.iter(W + "p"))
                     self.page, self.fields = 1, []
+        self.names, self.linked = [], []
 
     # ---- inline content
     def runs(self, p, sid=None):
         """-> (text, weights, figures, notes, textboxes)"""
         parts, figs, notes, boxes = [], [], [], []
         weight = Counter()
+        codes = []                              # open fields: [instruction, where their result starts]
+
+        def link(start, url, name):
+            words = re.sub(r"\s+", " ", "".join(parts[start:])).strip()
+            if words and (url or name):
+                self.linked.append((words, url, "" if url else name))
+
+        def field(code, start):
+            m = re.match(r'\s*(HYPERLINK|REF|PAGEREF|NOTEREF)\s+(?:(\\l)\s+)?"?([^"\s]+)', code)
+            if m and m[1] == "HYPERLINK":
+                name = m[2] or re.search(r'\\l\s+"?([^"\s]+)', code)
+                link(start, "" if m[2] else clean_url(m[3]), m[3] if m[2] else name[1] if name else "")
+            elif m and m[1] == "REF":
+                link(start, "", m[3])
 
         def walk(el, depth):
             if depth > 60:
@@ -313,6 +334,15 @@ class _Reader:
                         weight[self.styles.base_size, False, False, False] += len(s)
                 elif t == W + "txbxContent":
                     boxes.append(x)
+                elif t == W + "bookmarkStart":
+                    self.names.append(x.get(W + "name") or "")
+                elif t in (W + "hyperlink", W + "fldSimple"):
+                    start = len(parts)
+                    walk(x, depth + 1)
+                    if t == W + "fldSimple":
+                        field(x.get(W + "instr") or "", start)
+                    else:
+                        link(start, self.urls.get(x.get(RID + "id"), ""), x.get(W + "anchor") or "")
                 else:
                     walk(x, depth + 1)
 
@@ -330,14 +360,23 @@ class _Reader:
                     k = x.get(W + "fldCharType")
                     if k == "begin":
                         self.fields.append(False)
+                        codes.append(["", None])
                         box = x.find(f"{W}ffData/{W}checkBox")
                         if box is not None:
                             on = _on(box, "checked")
                             parts.append(("☒" if (_on(box, "default") if on is None else on) else "☐") + " ")
+                    elif k == "separate" and codes:
+                        codes[-1][1] = len(parts)
                     elif k == "end" and self.fields:
                         self.fields.pop()
+                        if codes:
+                            code, start = codes.pop()
+                            if start is not None:
+                                field(code, start)
                 elif x.tag == W + "instrText" and self.fields and re.match(r"\s*TOC\b", x.text or ""):
                     self.fields[-1] = True
+                if x.tag == W + "instrText" and codes:
+                    codes[-1][0] += x.text or ""
             if prop("vanish", "vanish") or any(self.fields):
                 return
             fonts = rp.find(W + "rFonts") if rp is not None else None
@@ -404,6 +443,8 @@ class _Reader:
             t = x.tag
             if t == W + "p":
                 self.paragraph(x, depth)
+            elif t == W + "bookmarkStart":
+                self.names.append(x.get(W + "name") or "")
             elif t == W + "tbl":
                 self.out.append(self.table(x, depth))
             elif t == W + "sdt":
@@ -443,6 +484,7 @@ class _Reader:
             share = lambda k: sum(n for q, n in weight.items() if q[k]) > .85 * tot
             b = _P(text, top[0], share(1), share(2), share(3), self.page)
             b.level, b.style, b.notes = level, name, notes
+            b.names, b.linked, self.names, self.linked = self.names, self.linked, [], []
             if level and mark and not mark[1] and mark[0].strip():
                 b.text = f"{mark[0].strip()} {text}"
             elif mark and mark[0].strip():
@@ -499,10 +541,14 @@ class _Reader:
                 figs.append(b)
             else:
                 parts.append((b.marker + " " if b.marker else "") + b.text)
+                self.cell_links += b.linked
+                self.cell_names += b.names
         return " ".join(x for x in parts if x), figs
 
     def table(self, tbl, depth):
         rows, head, figs = [], 0, []
+        keep, self.cell_links, self.cell_names = (self.cell_links, self.cell_names), [], []
+        names = []
         start = self.page
 
         def trs(el):
@@ -531,13 +577,16 @@ class _Reader:
                 vm = tp.find(W + "vMerge") if tp is not None else None
                 text, fs = self.cell_text(tc, depth)
                 figs += fs
+                links, self.cell_links = [Link(w, url, name) for w, url, name in self.cell_links], []
+                names, self.cell_names = names + self.cell_names, []
                 if vm is not None and vm.get(W + "val") != "restart" and j in open_:
                     c = open_[j]
                     c.rowspan = i - c.row + 1
                     if text:
                         c.raw = (c.raw + " " + text).strip()
+                        c.links += links
                 else:
-                    c = Cell(i, j, text, 1, span)
+                    c = Cell(i, j, text, 1, span, links)
                     cells.append(c)
                     for k in range(j, j + span):
                         open_.pop(k, None)
@@ -550,7 +599,8 @@ class _Reader:
                 raise ValueError(f"a table of {len(rows)} x {ncol} cells; refusing to build it")
         t = Table(start, (), len(rows), ncol, cells, max(1, head))
         t.pages, t.method = list(range(start, self.page + 1)), "word"
-        t.figs = figs
+        t.figs, t.names = figs, names
+        self.cell_links, self.cell_names = keep
         return t
 
 
@@ -615,10 +665,16 @@ def _build(rd):
     items = [b for b in out if not getattr(b, "dead", False)]
     _attach_captions(items)
     # close level gaps the way the PDF side does
-    trail = []
+    trail, home = [], {}                      # home: bookmark -> the section it is in
+    for b in out:
+        if getattr(b, "dead", False):         # a caption: its bookmark belongs to the table beside it
+            near = next((q for q in items if q is not b and getattr(q, "caption", None) == plain(b.text)), None)
+            if near is not None:
+                near.names = [*getattr(near, "names", ()), *b.names]
     for b in items:
         if not isinstance(b, _P):
             stack[-1].blocks.append(b)
+            home.update((n, stack[-1]) for n in getattr(b, "names", ()))
             for f in getattr(b, "figs", ()):
                 stack[-1].blocks.append(f)
             continue
@@ -632,11 +688,17 @@ def _build(rd):
             s = Section(plain(b.text), len(trail), b.page, (), b.source or "word", .95 if not b.source else .7, parent=stack[-1])
             stack[-1].children.append(s)
             stack.append(s)
-        elif b.marker:
-            stack[-1].blocks.append(ListItem(b.page, (), b.text, b.marker, min(b.ilvl, 8)))
         else:
-            stack[-1].blocks.append(Paragraph(b.page, (), b.text))
+            links = [Link(w, url, name) for w, url, name in b.linked]
+            stack[-1].blocks.append(ListItem(b.page, (), b.text, b.marker, min(b.ilvl, 8), links) if b.marker else Paragraph(b.page, (), b.text, links))
+        home.update((n, stack[-1]) for n in b.names)
     d = Document(root, doc_title, rd.page, rd.warnings)
+    slugs(d)
+    for s, _, h in holders(d):                # so far .section held a bookmark
+        for l in h.links:
+            l.section = home[l.section].id if l.section in home and home[l.section] is not s else ""
+        h.links = [l for l in h.links if l.url or l.section]
+    finish(d)
     return d
 
 

@@ -14,6 +14,7 @@ import pypdfium2 as pdfium
 import pypdfium2.raw as R
 
 from . import symbols
+from .links import clean_url
 from .model import SUP_OFF, SUP_ON
 
 BOLD = re.compile(r"bold|black|heavy|semibold|demi|[-,]bd|medi(?!um)|cmbx", re.I)
@@ -44,7 +45,7 @@ class Word:
 
 class Page:
     __slots__ = ("index", "width", "height", "words", "hrules", "vrules", "fills", "ink",
-                 "images", "turn", "geom", "roles", "side", "black", "flipped", "clipped")
+                 "images", "turn", "geom", "roles", "side", "black", "flipped", "clipped", "links")
 
     def __init__(self, index, width, height):
         self.index, self.width, self.height = index, width, height
@@ -55,6 +56,7 @@ class Page:
         self.turn, self.geom = 0, None       # how to get back to PDF space
         self.flipped = []                    # upside-down words
         self.clipped = False                 # more characters than MAX_CHARS
+        self.links = []                      # (words, bbox, url, (page, x, y))
         self.roles = {}                      # marked-content id -> structure role
 
 
@@ -154,6 +156,7 @@ class Extractor:
             f.base = min((w.base for w in p.words), key=lambda y: abs(y - f.base), default=f.base) if any(
                 abs(w.base - f.base) < .6 * f.style.size for w in p.words) else f.base
             p.words.append(f)
+        self._links(raw, p, box)
         self._graphics(raw, p, box)
         self._redact(p)
         self._roles(raw, p)
@@ -281,6 +284,44 @@ class Extractor:
                 return best - rot
             return 0
         return out, turned, clipped
+
+    def _links(self, raw, p, box):
+        """Clickable areas, with the words under them."""
+        pos, link, quad = C.c_int(0), R.FPDF_LINK(), R.FS_QUADPOINTSF()
+        rect, x, y, z = R.FS_RECTF(), C.c_float(), C.c_float(), C.c_float()
+        has = [C.c_int() for _ in range(3)]
+        for _ in range(3000):
+            if not R.FPDFLink_Enumerate(raw, C.byref(pos), C.byref(link)):
+                break
+            url, dest = "", R.FPDFLink_GetDest(self.doc.raw, link)
+            if not dest:
+                act = R.FPDFLink_GetAction(link)
+                if act and R.FPDFAction_GetType(act) == R.PDFACTION_URI:
+                    n = R.FPDFAction_GetURIPath(self.doc.raw, act, None, 0)
+                    buf = C.create_string_buffer(max(1, min(n, 4000)))
+                    R.FPDFAction_GetURIPath(self.doc.raw, act, buf, len(buf))
+                    url = clean_url(buf.value.decode("utf-8", "replace"))
+                elif act and R.FPDFAction_GetType(act) == R.PDFACTION_GOTO:
+                    dest = R.FPDFAction_GetDest(self.doc.raw, act)
+            to = None
+            if dest and not url:
+                to = [R.FPDFDest_GetDestPageIndex(self.doc.raw, dest) + 1, None, None]
+                if R.FPDFDest_GetLocationInPage(dest, *map(C.byref, has), C.byref(x), C.byref(y), C.byref(z)):
+                    to[1], to[2] = x.value if has[0].value else None, y.value if has[1].value else None
+            if not url and (not to or to[0] < 1):
+                continue
+            areas = []
+            for k in range(min(R.FPDFLink_CountQuadPoints(link), 50)):      # one per line of a long link
+                if R.FPDFLink_GetQuadPoints(link, k, C.byref(quad)):
+                    xs, ys = (quad.x1, quad.x2, quad.x3, quad.x4), (quad.y1, quad.y2, quad.y3, quad.y4)
+                    areas.append(box(min(xs), min(ys), max(xs), max(ys)))
+            if not areas and R.FPDFLink_GetAnnotRect(link, C.byref(rect)):
+                areas = [box(rect.left, rect.bottom, rect.right, rect.top)]
+            for a in areas:
+                under = sorted((w for w in p.words if a[1] < w.base - .25 * w.style.size < a[3]
+                                and min(w.x1, a[2]) - max(w.x0, a[0]) > .5 * (w.x1 - w.x0)), key=lambda w: (round(w.base), w.x0))
+                if under and len(under) < 60:
+                    p.links.append((under, a, url, to))
 
     @staticmethod
     def _fields(raw, box):

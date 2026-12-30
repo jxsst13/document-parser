@@ -14,6 +14,18 @@ def plain(s: str) -> str:
 
 
 @dataclass
+class Link:
+    raw: str                        # the words that carry it, as they stand in the text around them
+    url: str = ""                   # web or mail address
+    section: str = ""               # or the id of a section of this document
+    source: str = "link"            # link: clickable in the file | text: a printed "see Section 5.1"
+
+    @property
+    def text(self) -> str:
+        return plain(self.raw)
+
+
+@dataclass
 class Block:
     page: int                       # 1-based page the block starts on
     bbox: tuple                     # (x0, y0, x1, y1) on that page
@@ -23,6 +35,7 @@ class Block:
 @dataclass
 class Paragraph(Block):
     raw: str = ""
+    links: list = field(default_factory=list)
 
     def __post_init__(self):
         self.kind = "paragraph"
@@ -37,6 +50,7 @@ class ListItem(Block):
     raw: str = ""
     marker: str = "-"
     depth: int = 0
+    links: list = field(default_factory=list)
 
     def __post_init__(self):
         self.kind = "list_item"
@@ -53,6 +67,7 @@ class Cell:
     raw: str
     rowspan: int = 1
     colspan: int = 1
+    links: list = field(default_factory=list)
 
     @property
     def text(self) -> str:
@@ -109,6 +124,7 @@ class Section:
     blocks: list = field(default_factory=list)
     children: list = field(default_factory=list)
     parent: Optional["Section"] = field(default=None, repr=False, compare=False)
+    id: str = ""                    # anchor of the heading in Markdown; what links point to
 
     def walk(self) -> Iterator["Section"]:
         yield self

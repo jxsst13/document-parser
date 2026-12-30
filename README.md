@@ -1,7 +1,7 @@
 # document-parser
 
 Turns PDF and Word files into Markdown, JSON, YAML or search chunks, keeping the **heading hierarchy**, the
-**tables** (merged cells, tables that run over several pages) and the **images** (optional). No GPU, no ML models,
+**tables** (merged cells, tables that run over several pages), the **links** between sections and the **images** (optional). No GPU, no ML models,
 no OCR. One dependency: [`pypdfium2`](https://pypi.org/project/pypdfium2/).
 
 It was built for clinical study protocols and uses nothing specific to them. Why it works the way it does,
@@ -49,6 +49,20 @@ document-parser out/protocol.json -o out -f yaml,jsonl     # convert without par
 Convert from JSON, not from Markdown: Markdown cannot hold pages, positions or evidence. Superscripts read from a saved
 JSON file come out as `^x` instead of `<sup>x</sup>`.
 
+## Links and cross-references
+
+"see Section 7.1.3" becomes `[Section 7.1.3](#713-follow-up)`, which leads to that heading in the Markdown. Clickable links in
+the file are kept, web addresses too, and references that are only printed ("Section 7.1.3", "Appendix 2", "Table 4-1") are linked when exactly one
+section fits. References to other documents are left alone. `--no-links` or `to_markdown(links=False)` leaves the markup out.
+
+In JSON each paragraph, list item and cell has `links` (`text`, `section` or `url`, and `source`: `link` for clickable, `text` for printed),
+and each section has the `id` they point to. Each search chunk has its `section_id` and `refs`, the sections and addresses it mentions:
+
+```json
+{"section_id": "92-adverse-events", "text": "... see Section 9.4.5 ...",
+ "refs": [{"text": "Section 9.4.5", "section_id": "945-clinical-safety-laboratory-assessments", "path": ["9 ...", "9.4 Safety", "9.4.5 ..."]}]}
+```
+
 ## Measured
 
 On public protocols from ClinicalTrials.gov, on 4 cores:
@@ -79,6 +93,7 @@ sentences and tick boxes that are not headings.
 - Flow diagrams: the words are kept, their order and arrows are not. Extract the image.
 - Dense sideways tables and forms can have broken headers. Raised footnote marks can land before their text.
 - Paragraphs inside a table cell are joined into one line.
+- A printed reference is linked by its number, so a wrong number in the document gives a wrong link. Ranges link their two ends only.
 - PDF strikethrough is not detected (it is in Word files, as `~~text~~`).
 - Fonts with a scrambled character map cannot be read without OCR; a warning names the pages.
 - Old `.doc` files must be saved as `.docx` first.
