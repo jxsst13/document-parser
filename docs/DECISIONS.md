@@ -97,7 +97,7 @@ reasoning and not on a measurement.
 - Reference headings are the bookmarks inside the PDFs. Some bookmarks are sentences, so "found" is a lower bound. Extra
   headings that are not bookmarked are not counted against the result; bold labels are the usual cause.
 - Two documents that never had numbers were checked by hand: 28 of 36 headings found on the first run, 32 after the fixes.
-- 260 automated tests, 91% line coverage, on Python 3.9, 3.12 and 3.13.
+- 262 automated tests, 91% line coverage, on Python 3.9, 3.12 and 3.13.
 
 ### Research papers
 
@@ -176,6 +176,40 @@ Nine research papers that were not used while building (every third of the 27 ab
 - The numbers for the six documents favour this library a little: some of its fixes were made with these files in view.
 - Here the numbers were blanked in the PDF itself, which leaves odd gaps in front of the titles on the contents page. That is why
   the result is lower than the 93.6% above, where they were removed after reading.
+
+### Twenty protocols nobody had seen
+
+90 protocols were drawn at random from ClinicalTrials.gov, one per sponsor, none used before. The first 20 with at least 8 usable bookmarks
+(1,349 pages, 1,909 headings) are for headings. This library was not changed between the draw and the run.
+
+| | found | right level | right parent |
+| --- | --- | --- | --- |
+| Section numbers as published: this library | 90.1% | 91.6% | 89.2% |
+| PyMuPDF | 87.9% | 67.6% | 43.9% |
+| Docling | 89.9% | 84.2% | 66.6% |
+| Numbers erased, every second file (710 headings): this library | 92.1% | 78.3% | 67.1% |
+| PyMuPDF | 89.6% | 81.8% | 57.4% |
+| Docling | 90.7% | 52.6% | 31.2% |
+
+- One file (NCT02752685) has bookmarks that put almost every heading at one level. Without it: 96%, 73% and 89% at the right level, 95%, 48% and 72% under
+  the right parent, for this library, PyMuPDF and Docling.
+- With numbers erased, two files account for most of this library's wrong levels (NCT05105087, NCT04547140): headings of one kind get different
+  levels in different parts of the document. Not solved yet.
+- Protocols with bookmarks may be better made than the rest.
+
+Tables: 19 schedules of activities on 18 pages, from documents drawn at random among the 35 of the 90 that have one, always the page with the most marks. The marks were written down
+from pictures of the pages before any tool was run: 1,057 marks in 301 rows. Each tool got the single page.
+
+| | marks in the right row and column | column headings in place |
+| --- | --- | --- |
+| This library, first run | 1,055 of 1,057 | 148 of 158 |
+| This library, after two fixes these tables led to | 1,057 | 158 |
+| PyMuPDF | 1,055 | 158 |
+| Docling | 1,057 | 158 |
+
+So on a drawn schedule on one page there is nothing to choose between the three. Tables over several pages were not scored; only this library joins them.
+
+### Seven difficult pages
 
 Seven pages that this library gets wrong, judged by eye. The others got the single page, this library the whole document:
 

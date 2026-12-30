@@ -122,6 +122,20 @@ option on) and PyMuPDF 2.3, on 4 cores without a GPU, OCR off:
 
 Headings are from 6 documents with 475 headings, and some fixes here were made with those files in view. On the other 2 of the 7 pages no tool was clearly best.
 
+On study protocols drawn at random from ClinicalTrials.gov, one per sponsor, none seen before. This library was frozen before the first run:
+
+| | This library | PyMuPDF | Docling |
+| --- | --- | --- | --- |
+| Headings found, 20 files, 1,909 headings | **90%** | 88% | **90%** |
+| Right heading level | **92%** | 68% | 84% |
+| Right parent section | **89%** | 44% | 67% |
+| Right level, section numbers erased, 10 of the files | 78% | **82%** | 53% |
+| Right parent, section numbers erased | **67%** | 57% | 31% |
+| Schedule tables: marks in the right row and column, 19 tables, 1,057 marks | 99.8% | 99.8% | **100%** |
+| Schedule tables: column headings in place, 158 columns | 94% | **100%** | **100%** |
+
+The two tables whose headings this library had left outside, and the two marks it had missed, are fixed since; with the fix it gets all of them.
+
 On 9 research papers (146 pages, 124 headings) that were not used while building:
 
 | | This library | PyMuPDF | Docling |
@@ -145,7 +159,8 @@ their own documentation: [Docling](https://docling-project.github.io/docling/), 
 
 ## Known limits
 
-- Without numbers, contents page or bookmarks, headings that all look alike cannot be given levels.
+- Without numbers, contents page or bookmarks, headings that all look alike cannot be given levels, and headings of one kind can get
+  different levels in different parts of a long document.
 - A dash at the start of a line is taken for a list item only if the line before it ends early, ends a sentence, or is an item too.
 - Bold labels are sometimes taken for sub-headings, and a heading set as plain text can be missed.
 - Formulas: the symbols are kept but not their arrangement, and some come out wrong. Extract the page as an image if the formula matters.
