@@ -91,12 +91,17 @@ class Table(Block):
     @property
     def grid(self) -> list:
         """Rectangular list of rows; a merged cell's text is repeated in every slot it covers."""
-        g = [[""] * self.n_cols for _ in range(self.n_rows)]
-        for c in self.cells:
-            for i in range(c.row, min(c.row + c.rowspan, self.n_rows)):
-                for j in range(c.col, min(c.col + c.colspan, self.n_cols)):
-                    g[i][j] = c.text
-        return g
+        grid = [[""] * self.n_cols for _ in range(self.n_rows)]
+        for cell in self.cells:
+            for i, j in self.slots(cell):
+                grid[i][j] = cell.text
+        return grid
+
+    def slots(self, cell) -> Iterator[tuple]:
+        """(row, column) of every place in the grid that a cell covers."""
+        for i in range(cell.row, min(cell.row + cell.rowspan, self.n_rows)):
+            for j in range(cell.col, min(cell.col + cell.colspan, self.n_cols)):
+                yield i, j
 
     @property
     def has_spans(self) -> bool:
@@ -134,16 +139,16 @@ class Section:
     @property
     def path(self) -> list:
         """Titles from the top-level section down to this one."""
-        out, s = [], self
-        while s is not None and s.level > 0:
-            out.append(s.title)
-            s = s.parent
-        return out[::-1]
+        titles, section = [], self
+        while section is not None and section.level > 0:
+            titles.append(section.title)
+            section = section.parent
+        return titles[::-1]
 
     def find(self, text: str) -> Optional["Section"]:
         """First section at or below this one whose title contains `text` (case-insensitive)."""
-        t = text.lower()
-        return next((s for s in self.walk() if s.level and t in s.title.lower()), None)
+        text = text.lower()
+        return next((s for s in self.walk() if s.level and text in s.title.lower()), None)
 
 
 @dataclass
@@ -159,9 +164,9 @@ class Document:
 
     def walk(self) -> Iterator[Section]:
         """Every section in reading order (the root is skipped)."""
-        it = self.root.walk()
-        next(it)
-        return it
+        sections = self.root.walk()
+        next(sections)
+        return sections
 
     def find(self, text: str) -> Optional[Section]:
         return self.root.find(text)
@@ -181,9 +186,9 @@ class Document:
         return "\n".join("  " * (s.level - 1) + s.title for s in self.walk())
 
     def to_markdown(self, **kw) -> str:
-        from .output.render import to_markdown
+        from .output import to_markdown
         return to_markdown(self, **kw)
 
     def to_dict(self) -> dict:
-        from .output.render import to_dict
+        from .output import to_dict
         return to_dict(self)

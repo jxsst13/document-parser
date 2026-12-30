@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import os
 
-from .output.export import from_dict, to_chunks, to_json, to_jsonl, to_outline, to_yaml
 from .model import Cell, Document, Figure, Link, ListItem, Paragraph, Section, Table
+from .output import from_dict, to_chunks, to_json, to_jsonl, to_outline, to_yaml
 from .pool import ParseError, parse_many
 
 __version__ = "0.1.0"
@@ -20,7 +20,8 @@ def parse(source, **options) -> Document:
     Word options: images, image_dir.
 
     Safe to call from several threads, but PDFs are then parsed one after the other because PDFium
-    is not thread-safe, and nothing limits how long a hostile file may take. Use parse_many() to parse in parallel and to contain broken files.
+    is not thread-safe, and nothing limits how long a hostile file may take. Use parse_many() to parse
+    in parallel and to contain broken files.
     """
     if isinstance(source, (bytes, bytearray)):
         head = bytes(source[:1024])

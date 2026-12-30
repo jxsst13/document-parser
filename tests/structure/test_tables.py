@@ -1,7 +1,7 @@
 """Tables."""
 from document_parser import parse
 from document_parser.model import Cell, Table
-from document_parser.output.render import table_markdown
+from document_parser.output.markdown import table_markdown
 from pdfkit import LOREM, PDF
 
 ROWS = [["Visit", "Day", "Procedure"], ["Screening", "-28", "Consent"], ["Baseline", "1", "Randomise"], ["Follow-up", "30", "Phone call"]]
