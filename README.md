@@ -118,7 +118,7 @@ option on) and PyMuPDF 2.3, on 4 cores without a GPU, OCR off:
 | Closest to the original, of 7 pages chosen because this library gets them wrong | 2 | 1, shared | **3**, one shared |
 | Scanned pages (OCR) | no | yes | yes |
 | Input | PDF, DOCX | PDF, e-books, images; Office with a paid add-on | PDF, Office, HTML, images, audio and many more |
-| Licence | none chosen yet | AGPL or commercial | MIT |
+| Licence | MIT | AGPL or commercial | MIT |
 
 Headings are from 6 documents with 475 headings, and some fixes here were made with those files in view. On the other 2 of the 7 pages no tool was clearly best.
 
@@ -205,3 +205,7 @@ python bench/audit.py FILE.pdf ...              # time, memory, and words kept (
 python bench/parallel.py 4 FILE.pdf ...         # time and total memory
 python bench/demo.py PDF_DIR OUT_DIR            # original pages beside the output (needs poppler, markdown-it-py)
 ```
+
+## Licence
+
+[MIT](LICENSE). The one dependency, pypdfium2, has its own permissive licences (BSD-3-Clause and Apache-2.0).

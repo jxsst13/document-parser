@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "document-parser"
 version = "0.1.0"
 description = "Fast, low-memory PDF and Word parser that recovers section hierarchy, tables and figures without ML models."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.9"
 dependencies = ["pypdfium2>=5.0"]
 
