@@ -27,7 +27,7 @@ def _child(conn, source, memory_mb, options):
             except (ImportError, ValueError, OSError):
                 pass                                 # Windows/macOS: no such limit
         from . import parse
-        from .render import to_dict
+        from .output.render import to_dict
         doc = parse(source, **options)
         conn.send_bytes(b"D" + json.dumps(to_dict(doc, raw=True), ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace"))
     except MemoryError:
@@ -52,7 +52,7 @@ def parse_many(sources, workers=4, timeout=300, memory_mb=450, options_for=None,
     image_dir: with images="extract", every document gets its own folder inside it
     options_for: function of the source returning extra options for that one, e.g. its own image_dir
     """
-    from .export import from_dict
+    from .output.export import from_dict
     if isinstance(sources, (str, bytes, bytearray, os.PathLike)):
         raise TypeError("parse_many takes a list of documents; use parse() for one")
     if workers < 1:

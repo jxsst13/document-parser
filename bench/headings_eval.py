@@ -14,12 +14,12 @@ right depth after aligning top levels; parent = filed under the right parent sec
 import json, re, subprocess, sys
 
 def run(path, strip, keep_toc=False):
-    import document_parser.pdf as X
+    import document_parser.readers.pdf as X
     import pypdfium2 as P
     from document_parser import parse
-    from document_parser.extract import Extractor, bookmarks
-    from document_parser.headings import CAPTION, norm, number_depth, strip_number
-    from document_parser.layout import rows_of
+    from document_parser.readers.pdf_extract import Extractor, bookmarks
+    from document_parser.structure.headings import CAPTION, norm, number_depth, strip_number
+    from document_parser.structure.layout import rows_of
     d = P.PdfDocument(path); marks = bookmarks(d); d.close()
     marks = [m for m in marks if not CAPTION.match(m[1]) and len(norm(strip_number(m[1]))) > 2]
     # wrapper entries ("protocol-v2.pdf") are not headings: keep those printed on their page
@@ -42,7 +42,7 @@ def run(path, strip, keep_toc=False):
             for e in es: e.title = strip_number(e.title)
             X_levels(es)
         return es
-    from document_parser.headings import _toc_levels as X_levels
+    from document_parser.structure.headings import _toc_levels as X_levels
     X.read_toc = contents
     Extractor._roles = lambda self, raw, p: None
     if strip:

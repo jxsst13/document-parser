@@ -181,9 +181,9 @@ class Document:
         return "\n".join("  " * (s.level - 1) + s.title for s in self.walk())
 
     def to_markdown(self, **kw) -> str:
-        from .render import to_markdown
+        from .output.render import to_markdown
         return to_markdown(self, **kw)
 
     def to_dict(self) -> dict:
-        from .render import to_dict
+        from .output.render import to_dict
         return to_dict(self)

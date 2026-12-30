@@ -24,7 +24,7 @@ reasoning and not on a measurement.
 - **Choice:** section numbers, bookmarks, the indentation of the printed contents page, accessibility tags and typography are combined.
   Styles learn their level from headings that have firmer evidence.
 - **Rejected:** ranking by font size alone, which fails when all levels look the same, and trusting numbers alone, which fails without them.
-- **Evidence:** on the same six unseen protocols, right level is 95.3% with numbers, 93.6% with the numbers erased, and
+- **Evidence:** on the same six unseen documents, right level is 95.3% with numbers, 93.6% with the numbers erased, and
   74.4% when the contents page is hidden as well. The contents page is what carries unnumbered documents.
 - **Weak point:** exactly that last case.
 
@@ -47,7 +47,7 @@ reasoning and not on a measurement.
 - **Choice:** `parse_many` starts a fresh process per file, with a timeout and an address-space limit, and gets JSON back.
 - **Rejected:** threads (PDFium is not thread-safe), a reused pool (memory creeps up and one crash hurts others), and
   pickle (a compromised child could run code in the parent).
-- **Evidence:** 95 real protocols, four at a time, none failed; about 260 MB at most for all processes together.
+- **Evidence:** 95 real documents, four at a time, none failed; about 260 MB at most for all processes together.
 - **Weak point:** about a tenth of a second to start each process (**Judgement**), and the memory limit works on Linux only.
 
 ## 7. One model, several formats, JSON as the master
@@ -79,7 +79,7 @@ reasoning and not on a measurement.
   not name another document ("Section 5 of the Investigator Brochure", "ICH E6, Section 8").
 - **Choice:** when a clickable link shows a section number, the number picks the heading. Many files aim links only at the top of a page
   or slightly too high, and going by position alone picked a neighbouring heading in some cases.
-- **Evidence:** in 95 protocols, 2,917 clickable links between sections, 2,666 printed references and 373 web addresses were kept. Only 41 of the 95 have
+- **Evidence:** in 95 documents, 2,917 clickable links between sections, 2,666 printed references and 373 web addresses were kept. Only 41 of the 95 have
   any clickable internal link, so printed references matter. In a read-through of about 100 printed references, four kinds of mistake
   were found and three fixed; the fourth is a wrong number in the source document.
 - **Choice:** only `http`, `https` and `mailto` addresses are kept, and at most 400 links per paragraph, so that a hostile file cannot inject scripts or cost minutes.
@@ -87,7 +87,8 @@ reasoning and not on a measurement.
 
 ## How it was tested
 
-- 95 public protocols, in four groups. Later groups were first run unseen, and those first numbers are the ones reported.
+- 95 public documents, long and formally structured, in four groups. They are all of a similar kind, so other kinds may score differently.
+  Later groups were first run unseen, and those first numbers are the ones reported.
   After the last group's first run, fixes were made with some of those files in view: a contents page with two number columns,
   names on a cover page, small "References" headings, a font wrongly decoded, line-by-line shading.
   Its totals moved by at most 0.2 points.
@@ -95,14 +96,14 @@ reasoning and not on a measurement.
   are hidden from the parser in every heading test, because the bookmarks are the answer key. In normal use they help.
 - Reference headings are the bookmarks inside the PDFs. Some bookmarks are sentences, so "found" is a lower bound. Extra
   headings that are not bookmarked are not counted against the result; bold labels are the usual cause.
-- Two protocols that never had numbers were checked by hand: 28 of 36 headings found on the first run, 32 after the fixes.
+- Two documents that never had numbers were checked by hand: 28 of 36 headings found on the first run, 32 after the fixes.
 - 159 automated tests, 88% line coverage, on Python 3.9, 3.12 and 3.13.
 
 ## Compared with Docling and PyMuPDF
 
 Same machine, 4 cores, no GPU, OCR off, Docling with its heading hierarchy option on (it is off by default).
 
-One protocol of 154 pages, each tool alone:
+One document of 154 pages, each tool alone:
 
 | | time | peak memory |
 | --- | --- | --- |
@@ -110,7 +111,7 @@ One protocol of 154 pages, each tool alone:
 | PyMuPDF | 26 s | 384 MB |
 | Docling | 306 s, plus 9 s to load its models | 3.4 GB |
 
-Headings, six protocols, 475 headings, bookmarks removed from the files. "Level" and "parent" are shares of the headings found.
+Headings, six documents, 475 headings, bookmarks removed from the files. "Level" and "parent" are shares of the headings found.
 Every tool may start at any level; the shift that suits it best is used.
 
 | | found | right level | right parent |

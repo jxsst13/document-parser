@@ -4,8 +4,8 @@ from __future__ import annotations
 import json
 import re
 
-from .links import slugs
-from .model import Cell, Document, Figure, Link, ListItem, Paragraph, Section, Table, plain
+from ..structure.links import slugs
+from ..model import Cell, Document, Figure, Link, ListItem, Paragraph, Section, Table, plain
 from .render import _md, table_markdown, to_dict, to_markdown
 
 

@@ -6,8 +6,8 @@ import os
 import re
 from urllib.parse import quote
 
-from .links import spans
-from .model import SUP_OFF, SUP_ON, Table
+from ..structure.links import spans
+from ..model import SUP_OFF, SUP_ON, Table
 
 
 def _md(s):

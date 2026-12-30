@@ -4,7 +4,7 @@ import time
 
 import pytest
 from document_parser import from_dict, parse, parse_many, to_chunks, to_json
-from document_parser.links import clean_url, holders
+from document_parser.structure.links import clean_url, holders
 from docxkit import docx, p
 from pdfkit import LOREM, PDF
 

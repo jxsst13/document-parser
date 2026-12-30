@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from .export import from_dict, to_chunks, to_json, to_jsonl, to_outline, to_yaml
+from .output.export import from_dict, to_chunks, to_json, to_jsonl, to_outline, to_yaml
 from .model import Cell, Document, Figure, Link, ListItem, Paragraph, Section, Table
 from .pool import ParseError, parse_many
 
@@ -28,10 +28,10 @@ def parse(source, **options) -> Document:
         with open(source, "rb") as f:
             head = f.read(1024)
     if head[:4] == b"PK\x03\x04":
-        from .word import parse_docx
+        from .readers.word import parse_docx
         return parse_docx(source, **options)
     if b"%PDF-" in head:
-        from .pdf import parse_pdf
+        from .readers.pdf import parse_pdf
         return parse_pdf(source, **options)
     if head[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
         raise ValueError("Old binary .doc files (and password-protected Office files) are not supported; "

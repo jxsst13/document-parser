@@ -5,9 +5,8 @@ import re
 from bisect import bisect_left
 from collections import Counter, defaultdict
 
-from .extract import join_words
-from .layout import rows_of, BULLET
-from .model import Cell, Table
+from ..model import Cell, Table
+from .layout import BULLET, join_words, rows_of
 
 TOL = 3.0
 

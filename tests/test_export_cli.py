@@ -32,7 +32,7 @@ def test_dict_round_trip(pdf):
 
 @pytest.mark.parametrize("s", ["", " lead", "yes", "0123", "a: b", "- x", "#c", "'q'", 'say "hi"', "multi\nline", "tab\t", "\x01", "é≥", "1e3", "~", "x #y", "\u2028", "[a]", "null", "12:30", "2020-01-01"])
 def test_yaml_strings(s):
-    from document_parser.export import _yaml
+    from document_parser.output.export import _yaml
     out = []
     _yaml({"k": s, "l": [s, {"m": s}]}, 0, out, "")
     assert yaml.safe_load("".join(x if x.endswith("\n") else x + "\n" for x in out)) == {"k": s, "l": [s, {"m": s}]}
@@ -51,7 +51,7 @@ def test_chunks_follow_sections_and_respect_size(pdf):
 
 
 def test_long_paragraphs_are_split_between_sentences():
-    from document_parser.export import _split
+    from document_parser.output.export import _split
     parts = _split("One sentence here. " * 50, 100)
     assert all(len(x) <= 100 and x.endswith(".") for x in parts) and len(_split("x" * 950, 100)) == 10
 

@@ -1,4 +1,4 @@
-"""Generate protocol-like PDFs with known structure (needs python-docx and LibreOffice).
+"""Generate structured PDFs with known structure (needs python-docx and LibreOffice).
 
 Each variant removes a cue parsers normally lean on. Writes <name>.pdf + <name>.truth.json.
 """

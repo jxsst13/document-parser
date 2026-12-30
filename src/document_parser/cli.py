@@ -8,8 +8,8 @@ import sys
 import time
 
 from . import __version__, parse, parse_many
-from .export import from_dict, to_json, to_jsonl, to_outline, to_yaml
-from .render import to_markdown
+from .output.export import from_dict, to_json, to_jsonl, to_outline, to_yaml
+from .output.render import to_markdown
 
 EXT = {"md": ".md", "json": ".json", "yaml": ".yaml", "jsonl": ".chunks.jsonl", "outline": ".outline.md"}
 

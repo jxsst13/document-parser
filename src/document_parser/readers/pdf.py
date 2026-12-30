@@ -8,13 +8,13 @@ from collections import Counter, defaultdict
 
 import pypdfium2 as pdfium
 
-from . import figures as F
-from .extract import MAX_CHARS, Extractor, bookmarks, join_words
-from .headings import CAPTION, TocEntry, find_headings, norm, read_toc
-from .links import attach_pdf, finish, slugs
-from .layout import BULLET, PLAIN, Line, page_lines, rows_of, strip_furniture, strip_line_numbers
-from .model import Document, Figure, ListItem, Paragraph, Section, Table, plain
-from .tables import aligned_regions, can_stitch, flatten, from_lattice, lattices, ruled_regions, stitch, _sideways
+from ..model import Document, Figure, ListItem, Paragraph, Section, Table, plain
+from ..structure.headings import CAPTION, TocEntry, find_headings, norm, read_toc
+from ..structure.layout import BULLET, PLAIN, Line, find_gutters, join_words, page_lines, rows_of, strip_furniture, strip_line_numbers
+from ..structure.links import attach_pdf, finish, slugs
+from ..structure.tables import aligned_regions, can_stitch, flatten, from_lattice, lattices, ruled_regions, stitch, _sideways
+from . import pdf_figures as F
+from .pdf_extract import MAX_CHARS, Extractor, bookmarks
 
 LIST = re.compile(r"^(\(?(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)]|\(\d{1,3}\))$")
 
@@ -236,7 +236,6 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
         stray += [(p, t) for t in _turned_text(p, taken)]
         rows = rows_of(words)
         if rows:
-            from .layout import find_gutters
             gut = find_gutters(rows, min(w.x0 for w in words), max(w.x1 for w in words))
             for t, ws in aligned_regions(p, words, gut):
                 ids = set(map(id, ws))

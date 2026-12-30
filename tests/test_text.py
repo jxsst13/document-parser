@@ -147,7 +147,7 @@ def test_same_result_every_time():
 
 
 def test_undecodable_font_is_reported():
-    from document_parser.pdf import ODD
+    from document_parser.readers.pdf import ODD
     assert ODD.findall("ᴤ꞉ok≥µ\ufffd") == ["ᴤ", "ꞏ"[:0] or "\ua789", "\ufffd"]
 
 

@@ -18,9 +18,8 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 
-from .layout import BULLET, rows_of
-from .extract import join_words
-from .model import SUP_ON, plain
+from ..model import SUP_ON, plain
+from .layout import BULLET, join_words, rows_of
 
 CAPTION = re.compile(r"^(supplement(ary|al)\s+)?(table|figure|fig\.?|exhibit|listing|scheme|algorithm)\s*"
                      r"([A-Z]?\d+([.\-–]\d+)*[a-z]?|[A-Z]|[IVX]+)\b\s*([.:|–—-]|$|\s+\S)", re.I)

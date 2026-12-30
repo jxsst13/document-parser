@@ -1,6 +1,6 @@
 import pytest
 from document_parser import parse
-from document_parser.headings import NUMBER, _number_chain, number_depth
+from document_parser.structure.headings import NUMBER, _number_chain, number_depth
 from pdfkit import LOREM, PDF, report
 
 SECTIONS = [(1, "1", "Introduction"), (2, "1.1", "Background"), (3, "1.1.1", "Disease burden"), (3, "1.1.2", "Current care"),

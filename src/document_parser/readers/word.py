@@ -15,12 +15,12 @@ import zlib
 from collections import Counter
 from xml.etree import ElementTree as ET
 
+from ..model import Link, SUP_OFF, SUP_ON, Cell, Document, Figure, ListItem, Paragraph, Section, Table, plain
+from ..structure.headings import CAPTION, CONTENTS, find_headings
+from ..structure.layout import PLAIN
+from ..structure.links import clean_url, finish, holders, slugs
+from ..structure.tables import flatten
 from . import symbols
-from .headings import CAPTION, CONTENTS, find_headings
-from .layout import PLAIN
-from .links import clean_url, finish, holders, slugs
-from .tables import flatten
-from .model import Link, SUP_OFF, SUP_ON, Cell, Document, Figure, ListItem, Paragraph, Section, Table, plain
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 W_STRICT = "{http://purl.oclc.org/ooxml/wordprocessingml/main}"

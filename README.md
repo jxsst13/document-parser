@@ -4,16 +4,15 @@ Turns PDF and Word files into Markdown, JSON, YAML or search chunks, keeping the
 **tables** (merged cells, tables that run over several pages), the **links** between sections and the **images** (optional). No GPU, no ML models,
 no OCR. One dependency: [`pypdfium2`](https://pypi.org/project/pypdfium2/).
 
-It was built for clinical study protocols and uses nothing specific to them. Why it works the way it does,
-with the measurements, is in [docs/DECISIONS.md](docs/DECISIONS.md).
+Why it works the way it does, with the measurements, is in [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ```python
 from document_parser import parse, to_json, to_yaml, to_chunks
 
-doc = parse("protocol.pdf")               # or .docx, or bytes; images="ignore" | "reference" | "extract"
+doc = parse("report.pdf")                 # or .docx, or bytes; images="ignore" | "reference" | "extract"
 doc.to_markdown()
 print(doc.outline())
-doc.find("Inclusion criteria").path       # ['5 STUDY POPULATION', '5.1 Inclusion Criteria']
+doc.find("Data sources").path             # ['3 METHODS', '3.1 Data Sources']
 doc.tables[0].grid                        # list of rows; pages, caption and merged cells are there too
 doc.warnings                              # scanned pages, redactions, unreadable fonts
 ```
@@ -35,7 +34,7 @@ Use `parse_many` for files you do not trust, even for one file (`workers=1`): `p
 
 ```
 document-parser *.pdf -o out -f md,json,yaml,jsonl,outline -j 4
-document-parser out/protocol.json -o out -f yaml,jsonl     # convert without parsing again
+document-parser out/report.json -o out -f yaml,jsonl       # convert without parsing again
 ```
 
 | Format | For |
@@ -59,21 +58,21 @@ In JSON each paragraph, list item and cell has `links` (`text`, `section` or `ur
 and each section has the `id` they point to. Each search chunk has its `section_id` and `refs`, the sections and addresses it mentions:
 
 ```json
-{"section_id": "92-adverse-events", "text": "... see Section 9.4.5 ...",
- "refs": [{"text": "Section 9.4.5", "section_id": "945-clinical-safety-laboratory-assessments", "path": ["9 ...", "9.4 Safety", "9.4.5 ..."]}]}
+{"section_id": "42-results", "text": "... see Section 7.1.3 ...",
+ "refs": [{"text": "Section 7.1.3", "section_id": "713-follow-up", "path": ["7 ...", "7.1 ...", "7.1.3 Follow-up"]}]}
 ```
 
 ## Measured
 
-On public protocols from ClinicalTrials.gov, on 4 cores:
+On public PDF documents, long and formally structured, on 4 cores. They are all of a similar kind, so other kinds may score differently.
 
 | | |
 | --- | --- |
-| One protocol, 154 pages | 2.5 s, 60 MB |
-| 4 large protocols at once, 1,033 pages | 6 s, about 260 MB for all processes together |
-| 95 protocols, 7,453 pages, 4 at a time | 41 s, none failed |
+| One document, 154 pages | 2.5 s, 60 MB |
+| 4 large documents at once, 1,033 pages | 6 s, about 260 MB for all processes together |
+| 95 documents, 7,453 pages, 4 at a time | 41 s, none failed |
 
-Headings, first run on protocols never used while building (reference: the bookmarks in the PDF, which
+Headings, first run on documents never used while building (reference: the bookmarks in the PDF, which
 are hidden from the parser here, as are accessibility tags; in normal use both help):
 
 | | found | right level | right parent |
@@ -97,6 +96,33 @@ sentences and tick boxes that are not headings.
 - PDF strikethrough is not detected (it is in Word files, as `~~text~~`).
 - Fonts with a scrambled character map cannot be read without OCR; a warning names the pages.
 - Old `.doc` files must be saved as `.docx` first.
+
+## Where things are
+
+```
+src/document_parser/
+  __init__.py    parse() and the public names
+  cli.py         the document-parser command
+  pool.py        parse_many(): one process per document, with limits
+  model.py       Document, Section, Paragraph, Table, Figure, Link ...
+  readers/       open a file and turn it into a Document
+    pdf.py           PDF, start to end
+    pdf_extract.py   characters, lines, fills and links as PDFium gives them
+    pdf_figures.py   images and drawings
+    word.py          Word
+    symbols.py       Symbol and Wingdings characters
+  structure/     work out what the text is; used by both readers
+    layout.py        words to lines and columns, running headers and footers
+    headings.py      headings, their levels, the contents page
+    tables.py        tables, and joining them across pages
+    links.py         links and printed references
+  output/        write a Document
+    render.py        Markdown and plain dict
+    export.py        JSON, YAML, chunks, outline, and reading JSON back
+```
+
+A PDF goes through `readers/pdf_extract.py`, then `structure/`, then `output/`; `readers/pdf.py` runs the steps in order.
+Import from `document_parser` itself; the modules inside may move.
 
 ## Development
 

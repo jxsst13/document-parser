@@ -130,7 +130,7 @@ def test_oversized_word_table_is_refused():
 
 
 def test_large_picture_is_rendered_within_bounds(tmp_path):
-    from document_parser.figures import MAX_PIXELS
+    from document_parser.readers.pdf_figures import MAX_PIXELS
     d = PDF(14400, 14400).page().text(100, 100, "x", 50).image(100, 1000, 10000, 9000)
     f, = parse(d.build(), images="extract", image_dir=str(tmp_path)).figures
     import struct

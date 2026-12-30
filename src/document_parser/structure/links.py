@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from .model import Link, plain
+from ..model import Link, plain
 
 MOST = 400          # links in one paragraph or cell; real pages have a few, and a hostile file must not cost minutes
 SAFE = re.compile(r"^(https?://|mailto:)[^\s<>]+$", re.I)

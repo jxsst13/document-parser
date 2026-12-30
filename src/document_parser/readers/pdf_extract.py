@@ -14,8 +14,7 @@ import pypdfium2 as pdfium
 import pypdfium2.raw as R
 
 from . import symbols
-from .links import clean_url
-from .model import SUP_OFF, SUP_ON
+from ..structure.links import clean_url
 
 BOLD = re.compile(r"bold|black|heavy|semibold|demi|[-,]bd|medi(?!um)|cmbx", re.I)
 ITALIC = re.compile(r"ital|obli|[-,]it\b|cmti", re.I)
@@ -580,19 +579,3 @@ def bookmarks(doc) -> list:
 
 
 # "1.0BACKGROUND": the gap after a section number is often too small to read as a space
-HEADNUM = re.compile(r"^(\d{1,2}(?:\.\d{1,2})+\.?|\d{1,2}\.)(?=[A-Z][A-Za-z]{2})")
-
-
-def join_words(words) -> str:
-    """Words of one line, in x order -> text, with superscripts marked."""
-    parts = []
-    prev = None
-    for w in words:
-        t = SUP_ON + w.text + SUP_OFF if w.sup else w.text
-        if prev is not None and not (w.glue and w.x0 - prev.x1 < .22 * w.style.size) and not (
-                w.x0 - prev.x1 < .08 * min(w.style.size, prev.style.size) and (w.sup != prev.sup or w.glue)):
-            parts.append(" ")
-        parts.append(t)
-        prev = w
-    s = "".join(parts).replace(SUP_OFF + SUP_ON, "").replace(SUP_OFF + " " + SUP_ON, " ")
-    return HEADNUM.sub(r"\1 ", s)
