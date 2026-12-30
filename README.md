@@ -85,6 +85,39 @@ are hidden from the parser here, as are accessibility tags; in normal use both h
 Level and parent are shares of the headings that were found. The last group is small, and its bookmarks include
 sentences and tick boxes that are not headings.
 
+## Compared with Docling and PyMuPDF
+
+All three read digital PDFs into Markdown and JSON, on your own machine. Measured in December 2026 with Docling 2.159 (heading hierarchy
+option on) and PyMuPDF 2.3, on 4 cores without a GPU, OCR off:
+
+| | This library | PyMuPDF | Docling |
+| --- | --- | --- | --- |
+| Time, 154 pages | **3 s** | 26 s | 306 s |
+| Peak memory | **59 MB** | 384 MB | 3.4 GB |
+| Headings found | 98% | 98% | 98% |
+| Right heading level | **95%** | 57% | 89% |
+| Right level, section numbers erased | **78%** | 57% | 54% |
+| Right parent section | **93%** | 21% | 79% |
+| Links kept in the Markdown, one 41-page file | **22** | 2 | 0 |
+| Closest to the original, of 7 pages chosen because this library gets them wrong | 2 | 1, shared | **3**, one shared |
+| Scanned pages (OCR) | no | yes | yes |
+| Input | PDF, DOCX | PDF, e-books, images; Office with a paid add-on | PDF, Office, HTML, images, audio and many more |
+| Licence | none chosen yet | AGPL or commercial | MIT |
+
+Headings are from 6 documents with 475 headings, and some fixes here were made with those files in view. On the other 2 of the 7 pages no tool was clearly best.
+
+| | Strengths | Weaknesses |
+| --- | --- | --- |
+| **This library** | Section hierarchy, also without numbers. Cross-references become links. Tables joined across pages. Small and fast enough to run many at once. Warns about scanned, redacted and unreadable pages | No OCR. PDF and Word only. Loses tick boxes in some forms, misses some headings marked only by italics, can split tables on title pages. New, and tested mostly on one kind of document |
+| **PyMuPDF** | Mature and widely used. OCR. Also edits, renders, merges and redacts PDFs. | Many headings come out at the wrong level. Scrambled the dense sideways table we tried. AGPL needs a commercial licence for closed products |
+| **Docling** | Best on forms, title pages and italic sub-headings. OCR, formulas, charts. By far the most formats. Integrates with LangChain, LlamaIndex and others | Slow without a GPU, and one large file can pass 3 GB. Installs several GB with its models. Heading levels are flat unless the hierarchy option is on. Scrambled the dense sideways table we tried |
+
+**Which to choose.** This library for many long, structured digital documents where the section tree matters and memory is tight. Docling for scans,
+forms, formulas or other file types. PyMuPDF for changing PDFs as well as reading them, if its licence suits you.
+
+How this was measured, page by page, is in [docs/DECISIONS.md](docs/DECISIONS.md#compared-with-docling-and-pymupdf). Features of the other two are from
+their own documentation: [Docling](https://docling-project.github.io/docling/), [PyMuPDF](https://github.com/pymupdf/PyMuPDF).
+
 ## Known limits
 
 - Without numbers, contents page or bookmarks, headings that all look alike cannot be given levels.
@@ -128,7 +161,7 @@ Import from `document_parser` itself; the modules inside may move.
 
 ```
 pip install -e ".[dev]"
-pytest
+pytest                                          # tests/ has the same folders as src/document_parser/
 python bench/make_corpus.py corpus/synth && python bench/score.py corpus/synth
 python bench/headings_eval.py FILE.pdf ...      # with and without section numbers
 python bench/parallel.py 4 FILE.pdf ...         # time and total memory

@@ -1,9 +1,12 @@
+"""Word files."""
 import os
 
 import pytest
 from document_parser import parse
-from docxkit import NS, docx, p
+from docxkit import NS, docx, p, run
+from pdfkit import md
 
+MATH = 'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"'
 BODY = "Participants are seen at every visit by trained staff, and results are recorded in the case report form."
 
 
@@ -129,3 +132,63 @@ def test_option_errors():
 def test_style_loops_do_not_hang():
     st = f'<w:styles {NS}><w:style w:type="paragraph" w:styleId="A"><w:name w:val="a"/><w:basedOn w:val="B"/></w:style><w:style w:type="paragraph" w:styleId="B"><w:name w:val="b"/><w:basedOn w:val="A"/></w:style></w:styles>'
     assert parse(docx(p("x", "A"), styles=st)).root.blocks[0].text == "x"
+
+
+def test_word_symbol_font_text():
+    sym = '<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>'
+    t = parse(docx(f"<w:p>{run('Give 5 ')}{run('m', sym)}{run('g/kg if age ')}{run('&#xF0B3;', sym)}{run(' 18 and ')}{run('&#xF0A3;')}{run(' 65')}</w:p>"))
+    assert t.root.blocks[0].text == "Give 5 μg/kg if age ≥ 18 and ≤ 65"
+
+
+def test_word_capitals_leave_micro_alone():
+    assert parse(docx(p("Dose 5 µg/kg", rpr="<w:caps/>"))).root.blocks[0].text == "DOSE 5 µG/KG"
+
+
+def test_word_field_in_footnote():
+    f = '<w:r><w:fldChar w:fldCharType="{}"/><w:lastRenderedPageBreak/></w:r>'
+    note = f'<w:footnotes {NS}><w:footnote w:id="2"><w:p>{run("See ")}{f.format("begin")}{f.format("end")}{run("above")}</w:p></w:footnote></w:footnotes>'
+    d = parse(docx("<w:p>" + run("Text") + '<w:r><w:footnoteReference w:id="2"/></w:r></w:p>', {"word/footnotes.xml": note}))
+    assert d.root.blocks[1].text == "^1 See above" and d.root.blocks[0].page == 1
+
+
+def test_word_equations():
+    r = lambda t: f"<m:r><m:t>{t}</m:t></m:r>"
+    eq = (f"<m:oMath {MATH}><m:f><m:num>{r('140-age')}</m:num><m:den>{r('72')}</m:den></m:f>{r('×')}<m:sSup><m:e>{r('m')}</m:e><m:sup>{r('2')}</m:sup></m:sSup>"
+          f"<m:rad><m:deg/><m:e>{r('x')}</m:e></m:rad><m:d><m:e>{r('y')}</m:e></m:d></m:oMath>")
+    assert parse(docx(f"<w:p>{run('Clearance =')}{eq}{run('mL')}</w:p>")).root.blocks[0].text == "Clearance = (140-age)/72×m^2√(x)(y) mL"
+
+
+def test_word_unclosed_contents_field():
+    beg = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> TOC \\o </w:instrText></w:r>'
+    end = '<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>'
+    assert "Body" in md(docx(f"<w:p>{beg}{run('Intro 3')}</w:p>" + p("Intro", "H1") + p("Body")))
+    t = md(docx(f"<w:p>{beg}{run('Intro 3')}{end}{run('After')}</w:p>" + p("Body")))
+    assert "After" in t and "Body" in t and "Intro 3" not in t
+
+
+def test_word_checkboxes_strike_and_list_override():
+    t = md(docx(p("☒ Yes") + p("□ No") + p("* Only if indicated") + f"<w:p>{run('Dose ')}{run('10 mg', '<w:strike/>')}{run(' 20 mg')}</w:p>"))
+    assert "☒ Yes" in t and "□ No" in t and "\\* Only if" in t and "~~10 mg~~ 20 mg" in t
+    box = '<w:p><w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:checkBox><w:default w:val="0"/><w:checked/></w:checkBox></w:ffData></w:fldChar></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>Male</w:t></w:r></w:p>'
+    assert "☒ Male" in md(docx(box))
+    num = f'''<w:numbering {NS}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="upperLetter"/><w:lvlText w:val="(%1)"/></w:lvl></w:lvlOverride></w:num></w:numbering>'''
+    import io, zipfile
+    src, out = zipfile.ZipFile(io.BytesIO(docx(p("x", ppr='<w:numPr><w:numId w:val="1"/></w:numPr>')))), io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for n in src.namelist():
+            z.writestr(n, num if n.endswith("numbering.xml") else src.read(n))
+    assert parse(out.getvalue()).root.blocks[0].marker == "(A)"
+
+
+def test_oversized_word_table_is_refused():
+    tc = "<w:tc><w:p/></w:tc>"
+    with pytest.raises(ValueError, match="refusing"):
+        parse(docx("<w:tbl><w:tr>" + tc * 5000 + "</w:tr>" + f"<w:tr>{tc}</w:tr>" * 5000 + "</w:tbl>"))
+
+
+def test_same_word_picture_is_written_once(tmp_path):
+    pic = lambda n: f'<w:p><w:r><w:drawing><a:blip r:embed="r{n}"/></w:drawing></w:r></w:p>'
+    rels = "".join(f'<Relationship Id="r{n}" Type="image" Target="media/x.png"/>' for n in range(5))
+    d = parse(docx("".join(map(pic, range(5))), {"word/media/x.png": b"data"}, rels), images="extract", image_dir=str(tmp_path))
+    assert len(d.figures) == 5 and len(os.listdir(tmp_path)) == 1

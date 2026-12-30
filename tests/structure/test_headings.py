@@ -1,7 +1,8 @@
+"""Headings, their levels, and contents pages."""
 import pytest
 from document_parser import parse
 from document_parser.structure.headings import NUMBER, _number_chain, number_depth
-from pdfkit import LOREM, PDF, report
+from pdfkit import LOREM, PDF, md, report
 
 SECTIONS = [(1, "1", "Introduction"), (2, "1.1", "Background"), (3, "1.1.1", "Disease burden"), (3, "1.1.2", "Current care"),
             (2, "1.2", "Rationale"), (1, "2", "Objectives"), (2, "2.1", "Primary objective"), (2, "2.2", "Secondary objectives"),
@@ -117,3 +118,12 @@ def test_contents_page_with_a_page_number_column_per_level():
     for k, (n, _) in enumerate(names):
         d.page().para(72, 80 + 9 * k, LOREM).text(72, 250 + 9 * k, n, 11).para(72, 290 + 9 * k, LOREM)
     assert got(parse(d.build())) == [(lv, n) for n, lv in names]
+
+
+def test_dose_table_is_not_a_contents_page():
+    d = PDF().page().para(72, 60, LOREM)
+    for k, (a, b) in enumerate([("Starting dose (mg)", 10), ("Usual dose (mg)", 20), ("Maximum daily dose (mg)", 40)]):
+        d.text(72, 130 + 32 * k, a + " " + "." * (80 - len(a))).text(500, 130 + 32 * k, str(b))
+    d.text(72, 178, "Reduce by half if creatinine clearance is below 30 mL/min.")
+    t = md(d)
+    assert "Maximum daily dose" in t and "Reduce by half" in t and "40" in t

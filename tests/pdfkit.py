@@ -1,6 +1,8 @@
 """A very small PDF writer, so tests state exactly what is on the page and need no binary fixtures."""
 import zlib
 
+from document_parser import parse
+
 FONTS = {"r": "Helvetica", "b": "Helvetica-Bold", "i": "Helvetica-Oblique", "t": "Times-Roman", "s": "Symbol", "z": "ZapfDingbats"}
 
 
@@ -144,3 +146,8 @@ def report(sections, contents=None, per_page=3, numbers=True, styles=None):
         size, font = styles[lv]
         d.text(72, y, label(n, t), size, font).para(72, y + 28, LOREM).para(72, y + 88, LOREM)
     return d
+
+
+def md(d, **kw):
+    """The Markdown of a PDF drawn here, or of the bytes of any file."""
+    return parse(d.build() if isinstance(d, PDF) else d, **kw).to_markdown()

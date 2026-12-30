@@ -42,3 +42,8 @@ def docx(body, extra=None, rels="", styles=STYLES, prolog=""):
         for k, v in (extra or {}).items():
             z.writestr(k, v)
     return out.getvalue()
+
+
+def run(t, pr=""):
+    """A run of text with its properties, for paragraphs that p() cannot express."""
+    return f'<w:r><w:rPr>{pr}</w:rPr><w:t xml:space="preserve">{t}</w:t></w:r>'

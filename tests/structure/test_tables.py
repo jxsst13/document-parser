@@ -1,3 +1,4 @@
+"""Tables."""
 from document_parser import parse
 from document_parser.model import Cell, Table
 from document_parser.output.render import table_markdown
@@ -184,3 +185,11 @@ def test_bulleted_list_in_a_box_is_a_list():
         d.text(76, 196 + 15 * k, "!").text(100, 196 + 15 * k, t)
     r = parse(d.build())
     assert r.tables == [] and "- Clarified the text" in r.to_markdown()
+
+
+def test_rows_that_differ_only_in_a_sign_survive_stitching():
+    xs = [72, 200, 400]
+    d = PDF().page().grid(xs, [600, 620, 640, 660], [["Lab", "Rule"], ["ANC", "> 1000"], ["Hb", "9"]])
+    d.page().grid(xs, [60, 80, 100, 120], [["Lab", "Rule"], ["ANC", "< 1000"], ["ALT", "5"]])
+    t, = parse(d.build()).tables
+    assert t.grid == [["Lab", "Rule"], ["ANC", "> 1000"], ["Hb", "9"], ["ANC", "< 1000"], ["ALT", "5"]] and t.header_rows == 1
