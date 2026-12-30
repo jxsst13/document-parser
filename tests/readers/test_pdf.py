@@ -60,3 +60,25 @@ def test_sideways_and_upside_down_text_is_kept():
 def test_checkboxes_and_starred_notes_in_pdf():
     d = PDF().page().para(72, 60, LOREM).text(72, 140, "*").text(90, 140, "Only if clinically indicated")
     assert "\\* Only if clinically" in md(d)
+
+
+def test_text_outside_its_clipping_area_is_left_out_and_reported():
+    d = PDF().page().para(72, 80, LOREM)
+    d._op(b"q 72 300 200 100 re W n BT 0 g /r 11 Tf 1 0 0 1 80 350 Tm (seen by all) Tj ET BT /r 11 Tf 1 0 0 1 80 500 Tm (cropped away) Tj ET Q")
+    doc = parse(d.build())
+    assert "seen by all" in doc.to_markdown() and "cropped" not in doc.to_markdown()
+    assert any("beyond the edge" in w for w in doc.warnings)
+
+
+def test_table_caption_beside_the_words_of_an_ignored_picture():
+    d = PDF().page().para(72, 60, LOREM).image(150, 150, 300, 200).text(200, 250, "Arm A", 9).text(150, 370, "Table 1. Study arms", 10, "b").para(72, 420, LOREM)
+    t = md(d, images="ignore")
+    assert "Arm A" in t and "Table 1. Study arms" in t
+
+
+def test_black_shape_in_a_drawing_is_not_a_redaction():
+    d = PDF().page().para(72, 60, LOREM)
+    for k in range(8):
+        d.curve(150 + 10 * k, 200, 400 - 10 * k, 330)
+    d.rect(250, 250, 300, 270).para(72, 420, LOREM)
+    assert not parse(d.build()).warnings

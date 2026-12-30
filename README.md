@@ -64,26 +64,33 @@ and each section has the `id` they point to. Each search chunk has its `section_
 
 ## Measured
 
-On public PDF documents, long and formally structured, on 4 cores. They are all of a similar kind, so other kinds may score differently.
+On public PDFs of two kinds, long formally structured reports and arXiv research papers, on 4 cores. Other kinds may score differently.
 
 | | |
 | --- | --- |
 | One document, 154 pages | 2.5 s, 60 MB |
 | 4 large documents at once, 1,033 pages | 6 s, about 260 MB for all processes together |
-| 95 documents, 7,453 pages, 4 at a time | 41 s, none failed |
+| 95 long documents, 7,453 pages, 4 at a time | 41 s, none failed |
+| 39 research papers, 778 pages, 4 at a time | 12 s, 190 MB, none failed |
 
 Headings, first run on documents never used while building (reference: the bookmarks in the PDF, which
 are hidden from the parser here, as are accessibility tags; in normal use both help):
 
-| | found | right level | right parent |
+| Long reports | found | right level | right parent |
 | --- | --- | --- | --- |
 | Section numbers as published (6 files, 475 headings) | 97.7% | 95.3% | 93.1% |
 | Same files, numbers erased, contents page available | 98.3% | 93.6% | 91.0% |
 | Same files, numbers erased, contents page hidden too | 96.2% | 74.4% | 72.4% |
 | Files with few or no numbers (3 files, 92 bookmarks) | 69.6% | 60.9% | 57.8% |
 
-Level and parent are shares of the headings that were found. The last group is small, and its bookmarks include
-sentences and tick boxes that are not headings.
+The last group is small, and its bookmarks include sentences and tick boxes that are not headings.
+
+| Research papers (27 files, 488 headings) | found | right level | right parent |
+| --- | --- | --- | --- |
+| As published | 92.0% | 98.7% | 97.3% |
+| Numbers erased | 70.1% | 91.8% | 85.7% |
+
+Level and parent are shares of the headings that were found.
 
 ## Compared with Docling and PyMuPDF
 
@@ -106,9 +113,18 @@ option on) and PyMuPDF 2.3, on 4 cores without a GPU, OCR off:
 
 Headings are from 6 documents with 475 headings, and some fixes here were made with those files in view. On the other 2 of the 7 pages no tool was clearly best.
 
+On 9 research papers (146 pages, 124 headings) that were not used while building:
+
+| | This library | PyMuPDF | Docling |
+| --- | --- | --- | --- |
+| Time | **9 s** | 62 s | 209 s |
+| Headings found | **95%** | 88% | 87% |
+| Right heading level | **99%** | 73% | 91% |
+| Right parent section | **96%** | 17% | 90% |
+
 | | Strengths | Weaknesses |
 | --- | --- | --- |
-| **This library** | Section hierarchy, also without numbers. Cross-references become links. Tables joined across pages. Small and fast enough to run many at once. Warns about scanned, redacted and unreadable pages | No OCR. PDF and Word only. Loses tick boxes in some forms, misses some headings marked only by italics, can split tables on title pages. New, and tested mostly on one kind of document |
+| **This library** | Section hierarchy, also without numbers. Cross-references become links. Tables joined across pages. Small and fast enough to run many at once. Warns about scanned, redacted and unreadable pages | No OCR. PDF and Word only. Loses tick boxes in some forms, misses some headings marked only by italics, can split tables on title pages. Formulas come out as loose symbols. New, and tested on two kinds of documents only |
 | **PyMuPDF** | Mature and widely used. OCR. Also edits, renders, merges and redacts PDFs. | Many headings come out at the wrong level. Scrambled the dense sideways table we tried. AGPL needs a commercial licence for closed products |
 | **Docling** | Best on forms, title pages and italic sub-headings. OCR, formulas, charts. By far the most formats. Integrates with LangChain, LlamaIndex and others | Slow without a GPU, and one large file can pass 3 GB. Installs several GB with its models. Heading levels are flat unless the hierarchy option is on. Scrambled the dense sideways table we tried |
 
@@ -122,6 +138,8 @@ their own documentation: [Docling](https://docling-project.github.io/docling/), 
 
 - Without numbers, contents page or bookmarks, headings that all look alike cannot be given levels.
 - Bold labels are sometimes taken for sub-headings, and a heading set as plain text can be missed.
+- Formulas: the symbols are kept but not their arrangement, and some come out wrong. Extract the page as an image if the formula matters.
+- Small raised or lowered symbols inside a sentence can split it. Labels on the axes of drawn charts can appear as text.
 - Flow diagrams: the words are kept, their order and arrows are not. Extract the image.
 - Dense sideways tables and forms can have broken headers. Raised footnote marks can land before their text.
 - Paragraphs inside a table cell are joined into one line.

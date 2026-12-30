@@ -87,7 +87,7 @@ reasoning and not on a measurement.
 
 ## How it was tested
 
-- 95 public documents, long and formally structured, in four groups. They are all of a similar kind, so other kinds may score differently.
+- 95 public documents, long and formally structured, in four groups. Research papers came later, see below.
   Later groups were first run unseen, and those first numbers are the ones reported.
   After the last group's first run, fixes were made with some of those files in view: a contents page with two number columns,
   names on a cover page, small "References" headings, a font wrongly decoded, line-by-line shading.
@@ -97,7 +97,30 @@ reasoning and not on a measurement.
 - Reference headings are the bookmarks inside the PDFs. Some bookmarks are sentences, so "found" is a lower bound. Extra
   headings that are not bookmarked are not counted against the result; bold labels are the usual cause.
 - Two documents that never had numbers were checked by hand: 28 of 36 headings found on the first run, 32 after the fixes.
-- 159 automated tests, 88% line coverage, on Python 3.9, 3.12 and 3.13.
+- 170 automated tests, 88% line coverage, on Python 3.9, 3.12 and 3.13.
+
+### Research papers
+
+79 arXiv papers from many fields and years, taken from arXiv's public bucket. 40 were used to find and fix problems. The other 39 were
+run once, after the last fix; 27 of them have enough bookmarks to score (488 headings).
+
+| Unseen papers | found | right level | right parent |
+| --- | --- | --- | --- |
+| Before the fixes | 69.3% | 100.0% | 98.2% |
+| After | 92.0% | 98.7% | 97.3% |
+| Numbers erased, before | 59.6% | 89.3% | 83.5% |
+| Numbers erased, after | 70.1% | 91.8% | 85.7% |
+
+What the first 40 showed, each now fixed with a test:
+
+- One paper stopped the parser (a caption beside the words of an ignored figure).
+- Pages with a full-width abstract above two columns were read straight across. Columns are now also looked for in part of a page.
+- Headings numbered I., A., 1) were missed. They are accepted when they form a sequence, as section numbers are.
+- Titles that run into their paragraph ("2.1. Design. The study ...") were missed. They need a number that fits and different lettering.
+- Text cropped out of a figure is invisible on the page but was in the output. It is now left out, with a warning.
+- Two ruled tables on one page could be merged or repeated.
+
+Not solved: the arrangement of formulas. That needs a model that reads the page as an image, which this library does without.
 
 ## Compared with Docling and PyMuPDF
 
@@ -123,7 +146,16 @@ Every tool may start at any level; the shift that suits it best is used.
 | PyMuPDF | 96.6% | 57.3% | 21.4% |
 | Docling | 96.2% | 53.6% | 42.0% |
 
-- These numbers favour this library a little: some of its fixes were made with these files in view.
+Nine research papers that were not used while building (every third of the 27 above; 146 pages, 124 headings, bookmarks removed, numbers as published):
+
+| | found | right level | right parent | time | peak memory |
+| --- | --- | --- | --- | --- | --- |
+| This library | 95.2% | 99.2% | 95.8% | 9 s | 47 MB |
+| PyMuPDF | 87.9% | 73.4% | 16.5% | 62 s | 434 MB |
+| Docling | 87.1% | 90.7% | 89.8% | 209 s | 2.8 GB |
+
+- Docling marks the place of each formula and leaves it out unless its formula model is switched on, which was not tried.
+- The numbers for the six documents favour this library a little: some of its fixes were made with these files in view.
 - Here the numbers were blanked in the PDF itself, which leaves odd gaps in front of the titles on the contents page. That is why
   the result is lower than the 93.6% above, where they were removed after reading.
 
