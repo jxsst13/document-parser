@@ -10,6 +10,7 @@ from ..structure.lines import BULLET, Line
 # "a)", "(3)", "iv."
 LIST_MARK = re.compile(r"^(\(?(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)]|\(\d{1,3}\))$")
 BULLET_STUCK_TO_TEXT = re.compile(r"^[•‣◦●○■□☐☑☒✓✗▪▫➢➤►❖\uf0b7\uf0a7\uf0d8]")
+WORDS_LIKE_BULLETS = ("o", "-", "–", "−")
 # "4.2.1"
 SECTION_NUMBER = re.compile(r"^\d{1,2}(\.\d{1,2})+\.?$")
 MATH = re.compile("[\u0370-\u03ff\u2032\u2061-\u2064\u2190-\u2263\u2266-\u22ff\u27e8\u27e9\u2a00-\u2aff\U0001d400-\U0001d7ff]")
@@ -193,8 +194,9 @@ def _starts_new_block(line, current, body, leading, page):
     normal_gap = max(1.22 * leading, 1.35) * (1.1 if line.size > body.size + .8 else 1)
     if line.col != before.col or gap <= .3 or gap > normal_gap:
         return True
+    may_be_word = first_word.text in WORDS_LIKE_BULLETS                       # "- 5 degrees", Spanish "o placebo"
     if len(line.words) > 1:
-        if BULLET.match(first_word.text) or LIST_MARK.match(first_word.text):
+        if BULLET.match(first_word.text) and not may_be_word or LIST_MARK.match(first_word.text):
             return True
         if SECTION_NUMBER.match(first_word.text) and line.bold == before.bold and line.x0 <= current[0].x0 + 3:
             return True
@@ -205,6 +207,13 @@ def _starts_new_block(line, current, body, leading, page):
     word_is_cut = before.text[-1:] == "-" and before.text[-2:-1].isalpha() and goes_on
     # Had the first word of this line fitted at the end of the last one, that one ended a paragraph.
     had_room = not word_is_cut and before.x1 + (first_word.x1 - first_word.x0) + .5 * line.size < page.right_edge[id(before)]
+
+    if may_be_word and len(line.words) > 1:
+        in_list = bool(BULLET.match(current[0].words[0].text))
+        right = page.right_edge[id(before)]
+        was_short = right - before.x1 > .15 * (right - before.x0)              # the end of a paragraph
+        if in_list or was_short or before.text[-1:] in ".:;" or abs(line.x0 - before.x0) > 3:
+            return True
 
     same_size = abs(line.size - before.size) <= .6
     same_style = same_size and line.bold == before.bold and line.underline == before.underline and line.color == before.color

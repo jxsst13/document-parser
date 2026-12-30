@@ -62,6 +62,12 @@ def contains(outer, inner, tolerance=3):
             and outer[2] + tolerance >= inner[2] and outer[3] + tolerance >= inner[3])
 
 
+def is_under(word, box, is_upright=True):
+    """Would the box, if painted black, hide the word?"""
+    y = word.base - .25 * word.style.size if is_upright else (word.y0 + word.y1) / 2
+    return box[0] <= (word.x0 + word.x1) / 2 <= box[2] and box[1] <= y <= box[3]
+
+
 def is_inside(word, box):
     x, y = (word.x0 + word.x1) / 2, (word.y0 + word.y1) / 2
     return box[0] <= x <= box[2] and box[1] <= y <= box[3]

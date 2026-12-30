@@ -14,7 +14,7 @@ import pypdfium2.raw as R
 from ..structure.links import clean_url
 from .pdf_fonts import Fonts
 from .pdf_graphics import GraphicsReader
-from .pdf_page import Page, Style, Word
+from .pdf_page import Page, Style, Word, is_under
 from .pdf_text import TextReader
 
 MAX_LINKS = 3000             # per page, the same for form fields
@@ -56,7 +56,7 @@ class Extractor:
         page = Page(index, width, height)
         page.turn, page.geom, page.clipped, page.cut_off = turn, geom, text.clipped, text.cut_off
         _place_words(page, text.words, to_point, to_box)
-        _add_form_fields(source.raw, page, to_box)
+        _add_form_fields(source.raw, page, to_box, self.document.formenv)
         self._add_links(source.raw, page, to_box)
         GraphicsReader(source.raw, page, to_box).read()
         _drop_redacted_words(page)
@@ -168,6 +168,7 @@ def _place_words(page, raw_words, to_point, to_box):
         box = to_box(raw.x0, raw.y0, raw.x1, raw.y1)
         if box[2] < 0 or box[3] < 0 or box[0] > page.width or box[1] > page.height:
             continue                             # off the page
+        box = _clamp(box, page)
         # Fake bold and shadows draw the same word twice in (almost) the same place.
         key = (raw.text, round(box[0] / 1.5), round(box[1] / 1.5))
         if key in seen:
@@ -178,7 +179,13 @@ def _place_words(page, raw_words, to_point, to_box):
         (page.words if turned == 0 else page.flipped if turned == 2 else page.side).append(word)
 
 
-def _add_form_fields(raw_page, page, to_box):
+def _clamp(box, page, margin=50):
+    """Broken fonts give words that are miles wide; later steps take time in proportion."""
+    x0, y0, x1, y1 = box
+    return max(x0, -margin), max(y0, -margin), min(x1, page.width + margin), min(y1, page.height + margin)
+
+
+def _add_form_fields(raw_page, page, to_box, form):
     """What was typed into form fields and text notes; it is not part of the page's own text."""
     rect = R.FS_RECTF()
     for k in range(min(R.FPDFPage_GetAnnotCount(raw_page), MAX_LINKS)):
@@ -186,7 +193,7 @@ def _add_form_fields(raw_page, page, to_box):
         if not annotation:
             continue
         try:
-            text = _annotation_text(annotation)
+            text = _annotation_text(annotation, form)
             if not text or not R.FPDFAnnot_GetRect(annotation, C.byref(rect)):
                 continue
         finally:
@@ -201,30 +208,43 @@ def _add_form_fields(raw_page, page, to_box):
         page.words.append(Word(text, *box, base, Style(size, False, False, 0, "", 0, -1), False))
 
 
-def _annotation_text(annotation):
+def _annotation_text(annotation, form):
     kind = R.FPDFAnnot_GetSubtype(annotation)
     if R.FPDFAnnot_GetFlags(annotation) & HIDDEN:
         return ""
 
     def value(key):
         return _utf16(lambda buffer, size: R.FPDFAnnot_GetStringValue(
-            annotation, key, C.cast(buffer, C.POINTER(R.FPDF_WCHAR)) if buffer else None, size))
+            annotation, key, _as_wide(buffer), size))
     if kind == R.FPDF_ANNOT_FREETEXT:
         text = value(b"Contents")
     elif kind == R.FPDF_ANNOT_WIDGET:
         state = value(b"AS")                     # check boxes and radio buttons have one
-        text = {"": value(b"V"), "Off": "☐"}.get(state, "☒")
+        if state:
+            text = "☐" if state == "Off" else "☒"
+        else:                                    # the value may be kept with a parent field, or be a list
+            text = form and _field_value(annotation, form) or value(b"V")
     else:
         return ""
     return " ".join(text.split())
 
 
+def _field_value(annotation, form):
+    """The chosen options as they are shown, or what was typed."""
+    chosen = []
+    for k in range(min(R.FPDFAnnot_GetOptionCount(form, annotation), 1000)):
+        if R.FPDFAnnot_IsOptionSelected(form, annotation, k):
+            chosen.append(_utf16(lambda buffer, size: R.FPDFAnnot_GetOptionLabel(form, annotation, k, _as_wide(buffer), size)))
+    return "; ".join(chosen) or _utf16(
+        lambda buffer, size: R.FPDFAnnot_GetFormFieldValue(form, annotation, _as_wide(buffer), size))
+
+
 def _drop_redacted_words(page):
     """Drop dark text under black boxes: a reader cannot see it, so neither should we repeat it."""
     redactions, hidden = [], set()
+    turned = page.side + page.flipped
     for box in page.black:
-        left, top, right, bottom = box
-        under = [w for w in page.words if left <= (w.x0 + w.x1) / 2 <= right and top <= w.base - .25 * w.style.size <= bottom]
+        under = [w for w in page.words if is_under(w, box)] + [w for w in turned if is_under(w, box, is_upright=False)]
         n_light = sum(1 for w in under if _brightness(w.style.color) > 120)
         if n_light and n_light >= .5 * len(under):
             continue                             # white on black: a table header
@@ -232,7 +252,8 @@ def _drop_redacted_words(page):
         hidden.update(map(id, under))
     if redactions:
         page.fills = [f for f in page.fills if f[:4] not in redactions]
-        page.words = [w for w in page.words if id(w) not in hidden]
+        page.words, page.side, page.flipped = ([w for w in words if id(w) not in hidden]
+                                               for words in (page.words, page.side, page.flipped))
     page.black = redactions
 
 
@@ -252,6 +273,10 @@ def _link_areas(link, to_box):
     if not areas and R.FPDFLink_GetAnnotRect(link, C.byref(rect)):
         areas.append(to_box(rect.left, rect.bottom, rect.right, rect.top))
     return areas
+
+
+def _as_wide(buffer):
+    return C.cast(buffer, C.POINTER(R.FPDF_WCHAR)) if buffer else None
 
 
 def _utf16(get):

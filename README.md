@@ -28,7 +28,7 @@ if __name__ == "__main__":                # needed in scripts: workers are start
             print(path, doc)
 ```
 
-Use `parse_many` for files you do not trust, even for one file (`workers=1`): `parse` has no time or memory limit.
+Use `parse_many` for files you do not trust, even for one file (`workers=1`): `parse` has no time or memory limit. A file that cannot be read raises `ValueError`; a PDF with a few damaged pages is read without them, with a warning.
 
 ## Command line
 
@@ -68,7 +68,7 @@ On public PDFs of two kinds, long formally structured reports and research paper
 
 | | |
 | --- | --- |
-| One document, 154 pages | 2.5 s, 60 MB |
+| One document, 154 pages | 3 s, 50 MB |
 | 4 large documents at once, 1,033 pages | 6 s, about 260 MB for all processes together |
 | 95 long documents, 7,453 pages, 4 at a time | 41 s, none failed |
 | 39 research papers, 778 pages, 4 at a time | 12 s, 190 MB, none failed |
@@ -146,6 +146,7 @@ their own documentation: [Docling](https://docling-project.github.io/docling/), 
 ## Known limits
 
 - Without numbers, contents page or bookmarks, headings that all look alike cannot be given levels.
+- A dash at the start of a line is taken for a list item only if the line before it ends early, ends a sentence, or is an item too.
 - Bold labels are sometimes taken for sub-headings, and a heading set as plain text can be missed.
 - Formulas: the symbols are kept but not their arrangement, and some come out wrong. Extract the page as an image if the formula matters.
 - Small raised or lowered symbols inside a sentence can split it. Labels on the axes of drawn charts can appear as text.

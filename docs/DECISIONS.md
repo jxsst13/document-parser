@@ -6,8 +6,8 @@ reasoning and not on a measurement.
 ## 1. Rules and evidence instead of ML models
 
 - **Rejected:** layout models (Docling and similar), or an LLM per page.
-- **Evidence:** the target was 150 pages in under a minute, four documents at once within 2 GB, no GPU. This takes 2.5 s and
-  60 MB for 154 pages. A digital PDF already states exact positions, fonts and lines; a model guesses them back from pixels.
+- **Evidence:** the target was 150 pages in under a minute, four documents at once within 2 GB, no GPU. This takes 3 s and
+  50 MB for 154 pages. A digital PDF already states exact positions, fonts and lines; a model guesses them back from pixels.
 - **Compared:** Docling 2.159 and PyMuPDF (`pymupdf4llm` 2.3) were run afterwards on the same files, see "Compared with Docling and PyMuPDF" below.
   Docling reads some forms and title pages better, but needs about 100 times the time and more than 50 times the memory.
 - **Weak point:** scanned pages give nothing, and unusual layouts need a rule where a model might generalise.
@@ -97,7 +97,7 @@ reasoning and not on a measurement.
 - Reference headings are the bookmarks inside the PDFs. Some bookmarks are sentences, so "found" is a lower bound. Extra
   headings that are not bookmarked are not counted against the result; bold labels are the usual cause.
 - Two documents that never had numbers were checked by hand: 28 of 36 headings found on the first run, 32 after the fixes.
-- 178 automated tests, 88% line coverage, on Python 3.9, 3.12 and 3.13.
+- 260 automated tests, 91% line coverage, on Python 3.9, 3.12 and 3.13.
 
 ### Research papers
 
@@ -191,6 +191,13 @@ Seven pages that this library gets wrong, judged by eye. The others got the sing
 
 ## Security
 
-- An independent review found 25 problems, 3 of them critical (all three lost or changed text). Each was fixed with a test, or is listed as a limit.
+- Two independent reviews, by a separate Claude session that had not written the code. The first, of the first version, found 25 problems, 3 of them critical.
+  Each was fixed with a test, or is listed as a limit. The second, of the whole library after it was reorganised, found 23, all fixed:
+  - 5 critical, all lost text: a number alone on the last line of a page, a numbered heading at the top of each page ("Visit 2"), the numbers in
+    the first column of a table, small tables inside a loosely drawn one, and Markdown signs in the text that hid what followed.
+  - 7 high, among them: text under a black area was still in the output when it was printed sideways or the area was a thick line; a small file
+    with a huge merged cell could fill the memory of the calling process; form values and some Word equations were missing.
+  - 11 smaller ones, such as damaged pages that stopped the whole file.
+  - After the fixes all 215 PDFs and 247 Word files were compared with the version before: what changed is mostly text that had been lost. Heading scores are the same.
 - `pip-audit`: no known vulnerabilities in the dependency. `bandit`: nothing high; one medium, about Word XML. Files with a DTD, which such attacks need, are refused.
 - Page, cell, image and archive sizes are capped. Use `parse_many` for files from strangers.

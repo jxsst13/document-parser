@@ -14,9 +14,12 @@ A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 WP = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
 M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
 MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+VML = "{urn:schemas-microsoft-com:vml}"
 # "Strict" files use other names for the same things: (strict, usual)
 STRICT_NAMES = [(b"http://purl.oclc.org/ooxml/wordprocessingml/main", W[1:-1].encode()),
                 (b"http://purl.oclc.org/ooxml/officeDocument/relationships", R[1:-1].encode()),
+                (b"http://purl.oclc.org/ooxml/officeDocument/math", M[1:-1].encode()),
+                (b"http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing", WP[1:-1].encode()),
                 (b"http://purl.oclc.org/ooxml/drawingml/main", A[1:-1].encode())]
 
 MAX_XML = 300 * 1024 * 1024
@@ -37,12 +40,12 @@ class DocxFile:
     def close(self):
         self.archive.close()
 
-    def read(self, name, limit=MAX_XML):
-        """The bytes of a part, or None if there is no such part."""
+    def read(self, name, limit=MAX_XML, max_ratio=MAX_RATIO):
+        """The bytes of a part, or None if there is no such part. max_ratio: of the size to the compressed size."""
         if name not in self.names:
             return None
         info = self.archive.getinfo(name)
-        is_bomb = info.file_size > 5_000_000 and info.file_size > MAX_RATIO * max(1, info.compress_size)
+        is_bomb = info.file_size > 5_000_000 and info.file_size > max_ratio * max(1, info.compress_size)
         if info.file_size > limit or is_bomb:
             raise ValueError(f"{name} expands to {info.file_size} bytes; refusing to read it")
         try:

@@ -15,16 +15,21 @@ EXTENSIONS = {"md": ".md", "json": ".json", "yaml": ".yaml", "jsonl": ".chunks.j
 
 def main(argv=None) -> int:
     args, formats = _arguments(argv)
+    if hasattr(sys.stdout, "reconfigure"):       # Windows would otherwise fail at the first "≥"
+        sys.stdout.reconfigure(encoding="utf-8")
     stems = _output_names(args.files)
     if args.output is not None:
         os.makedirs(args.output, exist_ok=True)
     started, n_failed = time.perf_counter(), 0
     for path, doc in _results(stems, args):
-        if isinstance(doc, Exception):           # one bad file must not stop a batch
-            n_failed += 1
-            print(f"{path}: error: {doc}", file=sys.stderr)
-        else:
-            _write(path, stems[path], doc, args, formats)
+        if not isinstance(doc, Exception):
+            try:
+                _write(path, stems[path], doc, args, formats)
+                continue
+            except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError) as e:
+                doc = e
+        n_failed += 1                            # one bad file must not stop a batch
+        print(f"{path}: error: {doc}", file=sys.stderr)
     if len(stems) > 1:
         print(f"{len(stems) - n_failed} of {len(stems)} files in {time.perf_counter() - started:.1f}s", file=sys.stderr)
     return 1 if n_failed else 0

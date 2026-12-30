@@ -48,7 +48,7 @@ def table_from_grid(grid, words, vocabulary=None, side=(), turn=0, damaged=False
     # then much coarser than the text it holds, and the text alignment is the better witness.
     lines_in_tallest = max(len(rows_of(ws)) for ws in texts)
     open_sides = all(min(abs(x - x0), abs(x - x1)) > 3 for x, _, _ in grid.v)
-    is_coarse = lines_in_tallest >= (2 if open_sides else 3) and n_rows <= 6 and len(slots) <= 24
+    is_coarse = not insets and lines_in_tallest >= (2 if open_sides else 3) and n_rows <= 6 and len(slots) <= 24
     if is_coarse and len(inside) >= 6:
         rows = rows_of(inside)
         if sum(1 for row in rows if is_multi_part(row)) >= .7 * len(rows):

@@ -5,7 +5,7 @@ import json
 import re
 
 from ..model import Cell, Table, plain
-from .markdown import block_markdown, escape
+from .markdown import block_markdown, escape, shorten
 
 
 def to_jsonl(doc, max_chars=4000) -> str:
@@ -18,6 +18,8 @@ def to_chunks(doc, max_chars=4000) -> list:
     refs lists what the piece links to: {"text", "section_id", "path"} for a section of this
     document (section_id is that of the pieces it consists of) or {"text", "url"}.
     """
+    if max_chars < 1:
+        raise ValueError("max_chars must be at least 1")
     chunks = []
     sections = {s.id: s for s in doc.walk() if s.id}
     for section in doc.root.walk():
@@ -32,13 +34,16 @@ def to_chunks(doc, max_chars=4000) -> list:
                 chunk["refs"] = _refs(piece.links, chunk["text"], sections)
                 chunks.append(chunk)
         for block in section.blocks:
-            is_table = block.kind == "table"
-            for text in split_table(block, max_chars) if is_table else split_text(block_markdown(block), max_chars):
+            if block.kind == "table":
+                parts, pages = split_table(block, max_chars), block.pages or [block.page]
+            else:
+                links = [] if block.kind == "figure" else block.links
+                parts, pages = [(text, links) for text in split_text(block_markdown(block), max_chars)], [block.page]
+            for text, links in parts:
                 if piece.size and piece.size + len(text) > max_chars:
                     finish()
                     piece = _Piece()
-                holders = block.cells if is_table else [] if block.kind == "figure" else [block]
-                piece.add(text, block.kind, is_table and block.pages or [block.page], [link for h in holders for link in h.links])
+                piece.add(text, block.kind, pages, links)
         if section.level and not section.blocks and not section.children:      # the heading is all there is: "5.1 Age over 18"
             piece.add(escape(section.title), "heading", [section.page], [])
         finish()
@@ -75,23 +80,33 @@ def _refs(links, text, sections):
 
 
 def split_table(table, max_chars):
-    """Markdown of a table; a long one as several smaller ones, each with the header rows."""
+    """[(Markdown, links in it)] of a table; a long one as several smaller ones, each with the header rows."""
     text = block_markdown(table)
     n_header, n_body = table.header_rows, table.n_rows - table.header_rows
     if len(text) <= max_chars or n_body <= 1:
-        return [text]
+        return [(text, [link for c in table.cells for link in c.links])]
     rows_per_part = max(1, int(n_body * max_chars / len(text)))
-    header_cells = [c for c in table.cells if c.row < n_header]
+    starts = range(n_header, table.n_rows, rows_per_part)
+    cells_of_part = [[] for _ in starts]
+    for c in table.cells:                        # header cells, and merged ones, are repeated in each part they reach
+        is_header = c.row < n_header
+        first_part = 0 if is_header else (c.row - n_header) // rows_per_part
+        last_part = len(starts) - 1 if is_header else (min(c.row + c.rowspan, table.n_rows) - 1 - n_header) // rows_per_part
+        repeated = shorten(c.raw, last_part - first_part + 1)
+        for n in range(first_part, last_part + 1):
+            text = c.raw if n == first_part else repeated
+            if is_header:
+                cell = Cell(c.row, c.col, text, min(c.rowspan, n_header - c.row), c.colspan, c.links)
+            else:
+                first, last = max(c.row, starts[n]), min(c.row + c.rowspan, starts[n] + rows_per_part)
+                cell = Cell(first - starts[n] + n_header, c.col, text, last - first, c.colspan, c.links)
+            cells_of_part[n].append(cell)
     parts = []
-    for start in range(n_header, table.n_rows, rows_per_part):
+    for start, cells in zip(starts, cells_of_part):
         end = min(table.n_rows, start + rows_per_part)
-        cells = list(header_cells)
-        for c in table.cells:
-            first, last = max(c.row, start), min(c.row + c.rowspan, end)
-            if c.row >= n_header and first < last:                             # a merged cell is repeated in each part it reaches
-                cells.append(Cell(first - start + n_header, c.col, c.raw, last - first, c.colspan))
         caption = f"{table.caption or 'Table'} (rows {start - n_header + 1}-{end - n_header} of {n_body})"
-        parts.append(block_markdown(Table(table.page, (), n_header + end - start, table.n_cols, cells, n_header, caption)))
+        part = Table(table.page, (), n_header + end - start, table.n_cols, cells, n_header, caption)
+        parts.append((block_markdown(part), [link for c in cells for link in c.links]))
     return parts
 
 

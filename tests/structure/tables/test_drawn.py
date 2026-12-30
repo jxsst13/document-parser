@@ -1,4 +1,5 @@
 """Tables with drawn cells."""
+import pytest
 from pdfkit import LOREM, PDF
 
 from document_parser import parse
@@ -140,3 +141,30 @@ def test_bulleted_list_in_a_box_is_a_list():
         d.text(76, 196 + 15 * k, "!").text(100, 196 + 15 * k, t)
     r = parse(d.build())
     assert r.tables == [] and "- Clarified the text" in r.to_markdown()
+
+
+def test_table_inside_a_loosely_drawn_one_is_kept():
+    d = PDF().page()
+    for k in range(6):
+        for x, c in zip((80, 220, 330), (f"Label {k}", f"{k}.1", f"{k}.9")):
+            d.text(x, 100 + 14 * k, c, 10)
+    d.grid([72, 420], [84, 300], [])
+    d.line(200, 84, 200, 300)
+    d.grid([215, 300, 380], [220, 240, 260, 280], [["Inner", "Head"], ["alpha", "111"], ["beta", "222"]])
+    t = parse(d.build()).to_markdown()
+    assert all(word in t for word in ("Inner", "alpha", "111", "beta", "222", "Label 5", "5.9"))
+
+
+@pytest.mark.parametrize("n_beside", [1, 2])
+def test_turned_heads_beside_flat_ones(n_beside):
+    d = PDF().page().text(80, 150, "Arm").text(200, 150, "All")
+    if n_beside == 2:
+        d.text(80, 135, "Study").text(200, 135, "People")
+    d.text(300, 155, "Bloodcount", angle=90).text(400, 155, "Heartrate", angle=90)
+    for y in (90, 160, 260):
+        d.line(72, y, 460, y)
+    for k in range(4):
+        for x, c in zip((80, 200, 296, 396), (f"Arm {k}", f"{k}50", f"{k}60", f"{k}70")):
+            d.text(x, 175 + 20 * k, c)
+    t = parse(d.build()).to_markdown()
+    assert t.count("Bloodcount") == 1 and t.count("Heartrate") == 1

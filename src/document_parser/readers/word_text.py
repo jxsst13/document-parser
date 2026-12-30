@@ -8,7 +8,7 @@ from typing import NamedTuple
 from ..model import SUP_OFF, SUP_ON
 from ..structure.links import clean_url
 from . import symbols
-from .word_file import A, M, MC, R, W, WP, font_name, is_on, to_int, value
+from .word_file import MC, VML, WP, A, M, R, W, font_name, is_on, to_int, value
 
 MAX_NESTING = 60
 # Deleted by a tracked change, not text, or a second copy of the same content
@@ -36,8 +36,10 @@ class Text(NamedTuple):
 class TextReader:
     """Reads paragraphs one after the other; some things go on from one to the next."""
 
-    def __init__(self, styles, urls, relationships):
+    def __init__(self, styles, urls, relationships, skip_contents=True):
         self.styles, self.urls, self.relationships = styles, urls, relationships
+        self.skip_contents = skip_contents
+        self.is_cut = False                      # something was nested too deep to be read
         self.page = 1
         self.fields = []                         # open fields, innermost last: is it a table of contents?
         self.bookmarks = []                      # names met since they were last taken
@@ -48,7 +50,7 @@ class TextReader:
     @property
     def in_contents(self):
         """Inside a table of contents, whose lines are not text of the document."""
-        return any(self.fields)
+        return self.skip_contents and any(self.fields)
 
     def read(self, paragraph, style_id=None) -> Text:
         return _ParagraphReader(self, style_id).read(paragraph)
@@ -88,6 +90,7 @@ class _ParagraphReader:
 
     def _walk(self, element, depth):
         if depth > MAX_NESTING:
+            self.reader.is_cut = True
             return
         for child in element:
             tag = child.tag
@@ -191,9 +194,9 @@ class _ParagraphReader:
         if is_set("caps", "caps"):
             text = "".join(c if c in "µμ" else c.upper() for c in text)        # Μ would read as M: µg -> MG
         if text.strip() and (is_set("strike", "strike") or is_set("dstrike", "strike")):
-            text = f"~~{text.strip()}~~" + (" " if text[-1:].isspace() else "")
+            text = _wrap(text, "~~", "~~")
         if own_or_run_style("vertAlign", "vertical_align") == "superscript" and text.strip() and SUP_ON not in text:
-            text = SUP_ON + text.strip() + SUP_OFF
+            text = _wrap(text, SUP_ON, SUP_OFF)
         self.pieces.append(text)
         size = own_or_run_style("sz", "size") or self.styles.get(self.style_id, "size")          # in half points
         look = Look(to_int(size, 2 * self.styles.base_size) / 2,
@@ -215,6 +218,10 @@ class _ParagraphReader:
                 pieces.append(" ")
             elif tag == W + "lastRenderedPageBreak":
                 reader.page += 1
+            elif tag == W + "ruby":              # East Asian text with its reading above it
+                base, reading = ("".join(self._run_text(r, symbol_font, depth + 1) for r in child.findall(f"{W}{part}/{W}r"))
+                                 for part in ("rubyBase", "rt"))
+                pieces.append(f"{base}({reading})" if reading else base)
             elif tag == W + "noBreakHyphen":
                 pieces.append("-")
             elif tag == W + "sym":
@@ -231,12 +238,20 @@ class _ParagraphReader:
         return "".join(pieces)
 
     def _read_drawing(self, drawing, depth):
-        for picture in drawing.iter(A + "blip"):
-            relationship = picture.get(R + "embed")
+        pictures = [picture.get(R + "embed") for picture in drawing.iter(A + "blip")]
+        pictures = pictures or [picture.get(R + "id") for picture in drawing.iter(VML + "imagedata")]          # the old way
+        for relationship in pictures:
             if relationship in self.reader.relationships:
                 about = next(drawing.iter(WP + "docPr"), None)
                 self.images.append((relationship, (about.get("descr") or "") if about is not None else ""))
         self._walk(drawing, depth + 1)           # for text boxes
+
+
+def _wrap(text, before, after):
+    """Put marks around the text, inside its spaces."""
+    core = text.strip()
+    start = text.index(core)
+    return text[:start] + before + core + after + text[start + len(core):]
 
 
 def _from_hex(text):
@@ -248,17 +263,22 @@ def _from_hex(text):
 
 # ---- equations --------------------------------------------------------------------------
 
-def equation(element) -> str:
-    """An equation on one line: (a)/(b), x^(2), x_(i), √(x)."""
-    return "".join(_equation_part(child) for child in element)
+def equation(element, depth=0) -> str:
+    """An equation on one line: (a)/(b), x^(2), x_(i), √(x), [1, 0; 0, 1]."""
+    if depth > MAX_NESTING:
+        return "".join(t.text or "" for t in element.iter(M + "t"))
+    return "".join(_equation_part(child, depth) for child in element)
 
 
-def _equation_part(element):
+def _equation_part(element, depth):
     kind = element.tag.replace(M, "")
 
     def part(tag):
         child = element.find(M + tag)
-        return "" if child is None else equation(child)
+        return "" if child is None else equation(child, depth + 1)
+
+    def parts(parent, tag):
+        return [equation(child, depth + 1) for child in parent.findall(M + tag)]
 
     def group(tag):
         text = part(tag)
@@ -281,8 +301,23 @@ def _equation_part(element):
         degree = part("deg")
         return f"√{f'[{degree}]' if degree else ''}({part('e')})"
     if kind == "d":                              # in brackets
-        inner = ", ".join(equation(e) for e in element.findall(M + "e"))
+        inner = ", ".join(parts(element, "e"))
         return setting("dPr/begChr", "(") + inner + setting("dPr/endChr", ")")
     if kind == "nary":                           # sum, integral
         return f"{setting('naryPr/chr', '∫')}_{group('sub')}^{group('sup')} {part('e')}"
-    return "" if kind.endswith("Pr") else equation(element)
+    if kind == "m":                              # a matrix
+        return "[" + "; ".join(", ".join(parts(row, "e")) for row in element.findall(M + "mr")) + "]"
+    if kind == "eqArr":                          # equations below each other
+        return "; ".join(parts(element, "e"))
+    if kind == "sPre":                           # indexes in front: ^(14)_(6)C
+        return f"^({part('sup')})_({part('sub')}){part('e')}"
+    if kind in ("limLow", "limUpp"):
+        return f"{part('e')}{'_' if kind == 'limLow' else '^'}{group('lim')}"
+    if kind == "func":
+        name, argument = part("fName"), part("e")
+        return f"{name} {argument}" if argument[:1].isalnum() else name + argument
+    if kind == "acc":
+        return part("e") + setting("accPr/chr", "\u0302")
+    if kind == "bar":
+        return part("e") + "\u0305"
+    return "" if kind.endswith("Pr") else equation(element, depth + 1)

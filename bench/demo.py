@@ -4,9 +4,15 @@ usage: demo.py PDF_DIR OUT_DIR
 Every pane on the right is the unedited output of parse(); only the remarks are written by hand.
 """
 
-import html, os, re, subprocess, sys
-from document_parser import parse
+import html
+import os
+import re
+import subprocess
+import sys
+
 from markdown_it import MarkdownIt
+
+from document_parser import parse
 
 # file, page, heading, remark, heading filter for the outline (page range)
 RIGHT = [

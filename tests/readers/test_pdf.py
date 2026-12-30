@@ -64,3 +64,36 @@ def test_black_shape_in_a_drawing_is_not_a_redaction():
         d.curve(150 + 10 * k, 200, 400 - 10 * k, 330)
     d.rect(250, 250, 300, 270).para(72, 420, LOREM)
     assert not parse(d.build()).warnings
+
+
+SECRET_UNDER = {
+    "sideways": lambda d: d.text(200, 300, "SECRET", 11, angle=90).rect(180, 240, 210, 310),
+    "upside down": lambda d: d._op(b"BT 0 0 0 rg /r 11 Tf -1 0 0 -1 260 492 Tm (SECRET) Tj ET").rect(200, 285, 270, 312),
+    "filled and outlined": lambda d: d.text(200, 300, "SECRET")._op(b"0 0 0 rg 0 0 0 RG 195 485 60 20 re B"),
+    "thick line": lambda d: d.text(200, 300, "SECRET").line(195, 296, 260, 296, w=16),
+}
+
+
+@pytest.mark.parametrize("how", SECRET_UNDER)
+def test_nothing_under_black_is_repeated(how):
+    d = PDF().page().para(72, 60, LOREM)
+    doc = parse(SECRET_UNDER[how](d).build())
+    assert "SECRET" not in doc.to_markdown() and "Blacked-out" in doc.warnings[0]
+
+
+def test_one_damaged_page_does_not_cost_the_others(monkeypatch):
+    import pypdfium2
+
+    from document_parser.readers.pdf_extract import Extractor
+    read = Extractor.page
+
+    def fail_on_second(self, index):
+        if index == 1:
+            raise pypdfium2.PdfiumError("Failed to load page.")
+        return read(self, index)
+    monkeypatch.setattr(Extractor, "page", fail_on_second)
+    d = PDF()
+    for word in ("first", "second", "third"):
+        d.page().para(72, 60, [f"The {word} page of the file has a line of text."])
+    doc = parse(d.build())
+    assert "first" in doc.to_markdown() and "third" in doc.to_markdown() and "Page(s) 2 are damaged" in doc.warnings[0]

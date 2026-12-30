@@ -47,3 +47,17 @@ def test_formula_pieces_become_one_block():
     d.para(72, 240, LOREM)
     blocks = parse(d.build()).root.blocks
     assert len(blocks) == 3 and all(c in blocks[1].text for c in "Σα∞βγ∂")
+
+
+def test_word_or_minus_sign_at_the_start_of_a_line_is_no_bullet():
+    d = PDF().page().para(72, 80, [
+        "Cada participante del estudio puede recibir en ese periodo el tratamiento activo",
+        "o placebo, y el cambio medio de la temperatura en ese grupo fue de casi unos",
+        "- 5 grados en comparacion con el valor inicial."])
+    t = md(d)
+    assert "activo o placebo" in t and "unos - 5 grados" in t
+
+
+def test_dashes_that_do_begin_items():
+    t = md(PDF().page().para(72, 80, ["The following were recorded:", "- weight", "- height", "- age"]))
+    assert "- weight\n- height\n- age" in t

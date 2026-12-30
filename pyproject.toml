@@ -11,7 +11,7 @@ requires-python = ">=3.9"
 dependencies = ["pypdfium2>=5.0"]
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-cov", "PyYAML", "python-docx"]
+dev = ["pytest", "pytest-cov", "PyYAML", "python-docx", "markdown-it-py"]
 
 [project.scripts]
 document-parser = "document_parser.cli:main"

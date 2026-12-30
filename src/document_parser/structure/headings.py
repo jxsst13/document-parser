@@ -23,8 +23,7 @@ from ..model import SUP_ON
 from .contents import match_entries
 from .lines import BULLET
 from .styles import prominence, rank_styles, style_of
-from .titles import (BACK_MATTER, CAPTION, CITATION, NUMBER, REFERENCES, is_capitals, main_section, number_depth,
-                     number_parts, roman_to_int, strip_number)
+from .titles import BACK_MATTER, CAPTION, CITATION, NUMBER, REFERENCES, is_capitals, main_section, number_depth, number_parts, roman_to_int, strip_number
 
 
 def find_headings(blocks, body, bookmarks, contents, n_pages, first_page_prose):

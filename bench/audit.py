@@ -17,9 +17,10 @@ import unicodedata
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
+from reference import compare, headings_in_bookmarks, hide_bookmarks_and_tags, without_single_root
+
 import document_parser.readers.pdf as pdf_reader
 from document_parser import parse
-from reference import compare, headings_in_bookmarks, hide_bookmarks_and_tags, without_single_root
 
 
 def words_of(text):

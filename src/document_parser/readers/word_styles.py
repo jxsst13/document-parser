@@ -106,7 +106,7 @@ class _Level:
 class Numbering:
     """Word stores 'item of list 7, level 2' and computes '4.2.1' on screen; so do we."""
 
-    def __init__(self, root):
+    def __init__(self, root, styles):
         self.layouts = {}                        # layout id -> {level: _Level}
         self.lists = {}                          # list id -> (layout id, {level: new start}, {level: own _Level})
         self.counters = {}                       # layout id -> {level: number of the last item}
@@ -124,6 +124,10 @@ class Numbering:
                 if element is not None:
                     own_levels[level] = _Level(element)
             self.lists[numbered_list.get(W + "numId")] = value(numbered_list, "abstractNumId"), starts, own_levels
+        for layout in root.findall(W + "abstractNum"):                         # "numbered as in this list style"
+            other, *_ = self.lists.get(styles.get(value(layout, "numStyleLink"), "list_id"), (None,))
+            if other in self.layouts and not self.layouts[layout.get(W + "abstractNumId")]:
+                self.layouts[layout.get(W + "abstractNumId")] = self.layouts[other]
 
     def next(self, list_id, level):
         """The mark of the next item: (text, is it a bullet?), or None if the list is not known."""

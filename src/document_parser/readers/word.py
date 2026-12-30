@@ -39,9 +39,16 @@ def parse_docx(source, images="reference", image_dir=None, **unsupported) -> Doc
         raise TypeError(f"option(s) not available for Word files: {', '.join(sorted(given))}")
     file = DocxFile(source)
     try:
-        reader = _Reader(file, _ImageSaver(file, image_dir) if images == "extract" else None, images != "ignore")
-        blocks = reader.read()
+        def read(skip_contents):
+            image_saver = _ImageSaver(file, image_dir) if images == "extract" else None
+            reader = _Reader(file, image_saver, images != "ignore", skip_contents)
+            return reader, reader.read()
+        reader, blocks = read(skip_contents=True)
+        if reader.text.in_contents:              # its field never ends, so everything after it was skipped
+            reader, blocks = read(skip_contents=False)
         return build_document(blocks, reader.styles.base_size, reader.text.page, reader.warnings)
+    except RecursionError:
+        raise ValueError("this Word file is nested too deeply") from None
     finally:
         file.close()
 
@@ -49,7 +56,7 @@ def parse_docx(source, images="reference", image_dir=None, **unsupported) -> Doc
 class _Reader:
     """Turns the body of the file into a flat list of blocks."""
 
-    def __init__(self, file, image_saver, keep_images):
+    def __init__(self, file, image_saver, keep_images, skip_contents):
         self.image_saver, self.keep_images = image_saver, keep_images
         self.warnings = image_saver.warnings if image_saver else []
         main = "word/document.xml"
@@ -59,29 +66,40 @@ class _Reader:
         root = file.xml(main)
         self.body = root.find(W + "body") if root is not None else None
         folder = posixpath.dirname(main)
-        self.styles = Styles(file.xml(f"{folder}/styles.xml"))
-        self.numbering = Numbering(file.xml(f"{folder}/numbering.xml"))
         urls, self.parts = {}, {}                # relationship id -> address, or name of the part
+        names = {kind: f"{folder}/{kind}.xml" for kind in ("styles", "numbering", "footnotes", "endnotes")}
         for relationship in _children(file.xml(f"{folder}/_rels/{posixpath.basename(main)}.rels")):
             target = relationship.get("Target", "")
             if relationship.get("TargetMode") == "External":
                 urls[relationship.get("Id")] = clean_url(target)
             else:
                 is_absolute = target.startswith("/")
-                self.parts[relationship.get("Id")] = target[1:] if is_absolute else posixpath.normpath(posixpath.join(folder, target))
-        self.text = TextReader(self.styles, urls, self.parts)
+                name = target[1:] if is_absolute else posixpath.normpath(posixpath.join(folder, target))
+                self.parts[relationship.get("Id")] = name
+                kind = relationship.get("Type", "").rpartition("/")[2]
+                if kind in names and name in file.names:
+                    names[kind] = name
+        self.styles = Styles(file.xml(names["styles"]))
+        self.numbering = Numbering(file.xml(names["numbering"]), self.styles)
+        self.text = TextReader(self.styles, urls, self.parts, skip_contents)
         for kind in ("footnote", "endnote"):
-            self.text.read_notes(file.xml(f"{folder}/{kind}s.xml"), kind)
+            self.text.read_notes(file.xml(names[kind + "s"]), kind)
         self.blocks = []
 
     def read(self):
         if self.body is None:
             raise ValueError("not a Word document (no document body found)")
         self._read_blocks(self.body)
+        if self.text.is_cut:
+            self.warnings.append("Text nested too deeply (tables in tables, or fields in fields) was left out.")
+        n_embedded = sum(1 for _ in self.body.iter(W + "altChunk"))
+        if n_embedded:
+            self.warnings.append(f"{n_embedded} embedded document(s) of another format were left out.")
         return self.blocks
 
     def _read_blocks(self, parent, depth=0):
         if depth > MAX_NESTING:
+            self.text.is_cut = True
             return
         for element in parent:
             tag = element.tag
@@ -206,7 +224,9 @@ class _Reader:
             n_rows, n_cols = i + 1, max(n_cols, j)
             if n_rows * n_cols > MAX_CELLS:
                 raise ValueError(f"a table of {n_rows} x {n_cols} cells; refusing to build it")
-        block.item = Table(first_page, (), n_rows, n_cols, cells, max(1, n_header_rows))
+        if not 0 < n_header_rows < n_rows:       # some files mark every row as header
+            n_header_rows = 1
+        block.item = Table(first_page, (), n_rows, n_cols, cells, n_header_rows)
         block.item.pages, block.item.method = list(range(first_page, self.text.page + 1)), "word"
         self.text.links = outer_links
         self.blocks.append(block)
@@ -258,7 +278,11 @@ class _ImageSaver:
         extension = posixpath.splitext(name)[1].lower()
         if extension not in IMAGE_TYPES or self.n_bytes >= MAX_IMAGES:
             return None
-        data = self.file.read(name, MAX_IMAGES)
+        try:
+            data = self.file.read(name, MAX_IMAGES, max_ratio=MAX_IMAGES)      # a white bitmap compresses extremely well
+        except ValueError as e:
+            self.warnings.append(f"An image was not written: {e}")
+            return None
         if not data:
             return None
         self.n_bytes += len(data)

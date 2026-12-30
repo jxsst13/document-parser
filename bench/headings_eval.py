@@ -21,6 +21,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import pypdfium2
+from reference import compare, headings_in_bookmarks, hide_bookmarks_and_tags, without_number, without_single_root
 
 import document_parser.readers.pdf as pdf_reader
 from document_parser import parse
@@ -28,7 +29,6 @@ from document_parser.readers.pdf_extract import Extractor
 from document_parser.structure import contents
 from document_parser.structure.lines import rows_of
 from document_parser.structure.titles import norm, number_depth, strip_number
-from reference import compare, headings_in_bookmarks, hide_bookmarks_and_tags, without_number, without_single_root
 
 MODES = {"with": "section numbers", "without": "section numbers",
          "without+contents": "section numbers, contents page kept, its numbers erased too"}

@@ -57,7 +57,8 @@ def parse_many(sources, workers=4, timeout=300, memory_mb=450, options_for=None,
     timeout:   seconds one document may take before it is stopped (None = no limit)
     memory_mb: address space one document may use, Linux only (None = no limit). This counts
                reserved memory, about two to four times what is really used. Four documents at
-               the default stay under 2 GB even if all of them are hostile.
+               the default take at most 1.8 GB even if all of them are hostile; the calling
+               process, which holds the results, comes on top.
     options:   as for parse(), the same for every document
     image_dir: with images="extract", every document gets its own folder inside it
     options_for: function of the source returning extra options for that one, e.g. its own image_dir

@@ -10,6 +10,7 @@ from ..model import SUP_OFF, SUP_ON, Table
 from ..structure.links import link_spans
 
 MAX_HEADING = 6              # Markdown has no deeper headings
+MAX_REPEATED = 100_000       # characters that a merged cell may take when its text is repeated
 
 
 def to_markdown(doc, tables="auto", page_markers=False, base_level=1, include_title=True, relative_to=None, links=True) -> str:
@@ -30,14 +31,14 @@ def to_markdown(doc, tables="auto", page_markers=False, base_level=1, include_ti
     for section in doc.root.walk():
         if section.level:
             mark_page(section.page)
-            parts.append("#" * min(MAX_HEADING, section.level + base_level - 1) + " " + escape(section.title))
+            parts.append("#" * min(MAX_HEADING, section.level + base_level - 1) + " " + _heading(section.title))
         items = None                             # the list being written
         for block in section.blocks:
             mark_page(block.page)
             if block.kind == "list_item":
                 goes_on = items is not None
                 items = items or _List(block.depth)
-                line = items.item(block, _with_links(block, links))
+                line = items.item(block, _plain_start(_with_links(block, links)))
                 if goes_on:
                     parts[-1] += "\n" + line
                 else:
@@ -45,7 +46,7 @@ def to_markdown(doc, tables="auto", page_markers=False, base_level=1, include_ti
                 continue
             items = None
             if block.kind == "paragraph":
-                parts.append(_paragraph(_with_links(block, links)))
+                parts.append(_plain_start(_with_links(block, links)))
             elif block.kind == "table":
                 if block.caption:
                     parts.append(f"**{escape(block.caption)}**")
@@ -64,10 +65,15 @@ def to_outline(doc, markdown=None) -> str:
     sections = list(doc.walk())
     if len(starts) != len(sections):
         raise ValueError("this Markdown was not produced from this document")
+    ends, after = [len(lines)] * len(starts), []                               # after: later sections, the nearest last
+    for i in reversed(range(len(starts))):
+        while after and sections[after[-1]].level > sections[i].level:
+            after.pop()                          # a part of this section
+        if after:
+            ends[i] = starts[after[-1]] - 1
+        after.append(i)
     parts = [f"# Outline: {doc.title or 'untitled'}", ""]
-    for i, (start, section) in enumerate(zip(starts, sections)):
-        following = zip(starts[i + 1:], sections[i + 1:])
-        end = next((s - 1 for s, other in following if other.level <= section.level), len(lines))
+    for start, end, section in zip(starts, ends, sections):
         n_tables = sum(1 for block in section.blocks if block.kind == "table")
         tables = f", {n_tables} table{'s' if n_tables > 1 else ''}" if n_tables else ""
         indent = "  " * (section.level - 1)
@@ -79,14 +85,16 @@ def to_outline(doc, markdown=None) -> str:
 
 def escape(text):
     """Text as Markdown: whatever would be read as markup is escaped, superscripts become <sup>."""
+    text = re.sub(r"\\(?=[!-/:-@\[-`{-~])", r"\\\\", text)                      # a backslash of the text must not undo ours
     text = re.sub(r"<(?=[A-Za-z/!?])", r"\\<", text)
-    text = text.replace("*", "\\*").replace("](", "]\\(")
+    text = re.sub(r"&(?=#?\w+;)", r"\\&", text)                               # "&lt;" is not "<"
+    text = text.replace("*", "\\*").replace("`", "\\`").replace("](", "]\\(")
     text = re.sub(r"(?<![\w_\\])_(?=[^\W_])|(?<=[^\W_])_(?![\w_])", r"\\_", text)          # not in snake_case
     return text.replace(SUP_ON, "<sup>").replace(SUP_OFF, "</sup>")
 
 
 def _escape_html(text):
-    return html.escape(text, quote=False).replace(SUP_ON, "<sup>").replace(SUP_OFF, "</sup>")
+    return html.escape(text, quote=False).replace(SUP_ON, "<sup>").replace(SUP_OFF, "</sup>").replace("\n", "<br>")
 
 
 def _with_links(holder, links, as_html=False):
@@ -114,11 +122,18 @@ def _escape_brackets(text):
     return text.replace("[", "\\[").replace("]", "\\]")
 
 
-def _paragraph(text):
-    """Keep a paragraph from turning into a heading, list or quotation because of how it begins."""
-    if re.match(r"\d+[.)] ", text):
+def _plain_start(text):
+    """Keep a paragraph from turning into something else because of how it begins.
+
+    ">18 years" is no quotation, "# of doses" no heading, "- 5" no list, "[1]: http..." no link definition.
+    """
+    if re.match(r"\d+[.)]( |$)", text):
         return re.sub(r"^(\d+)", r"\1\\", text)
-    return "\\" + text if re.match(r"#|[-+>] ", text) else text
+    return "\\" + text if re.match(r"#|>|[-+]( |$)|~~~|[-=_ ]{3,}$|\[[^\]]*\]:", text) else text
+
+
+def _heading(title):
+    return re.sub(r"(#+)$", r"\\\1", escape(title))                          # Markdown drops a "#" at the end of a heading
 
 
 class _List:
@@ -165,6 +180,11 @@ def table_markdown(table: Table, style="auto", links=True) -> str:
     return _pipe_table(table, links)
 
 
+def shorten(text, n_times):
+    """Text of a cell that is written many times. Cut only where a small file could make gigabytes of it."""
+    return text if len(text) * n_times <= MAX_REPEATED or len(text) <= 200 else text[:200] + " ..."
+
+
 def _html_table(table, links):
     rows = [""] * table.n_rows
     for cell in sorted(table.cells, key=lambda c: (c.row, c.col)):
@@ -179,10 +199,12 @@ def _pipe_table(table, links):
     grid = [[""] * table.n_cols for _ in range(table.n_rows)]
     for cell in table.cells:
         text = _with_links(cell, links).replace("|", "\\|").replace("\n", "<br>")
+        repeated = shorten(text, cell.rowspan * cell.colspan)
         for i, j in table.slots(cell):
-            grid[i][j] = text
+            grid[i][j] = repeated
+        grid[cell.row][cell.col] = text
     # Markdown has a single header row: fold deeper headers into it.
-    n_header = max(1, min(table.header_rows, table.n_rows))
+    n_header = table.header_rows if 0 < table.header_rows < table.n_rows else 1
     header = [" / ".join(dict.fromkeys(row[j] for row in grid[:n_header] if row[j])) for j in range(table.n_cols)]
 
     def line(cells):
@@ -203,5 +225,5 @@ def block_markdown(block):
     if block.kind == "list_item":
         is_number = re.match(r"^\d+[.)]$", block.marker)
         bullet = block.marker if is_number else "-" if block.marker == "-" else f"- {block.marker}"
-        return f"{'  ' * block.depth}{bullet} {escape(block.raw)}"
-    return escape(block.raw)
+        return f"{'  ' * block.depth}{bullet} {_plain_start(escape(block.raw))}"
+    return _plain_start(escape(block.raw))

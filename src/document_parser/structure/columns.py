@@ -4,6 +4,7 @@ from __future__ import annotations
 from .lines import Line, rows_of, split_at_gaps
 
 MIN_GAP = 7.0          # narrower gaps are spaces between words
+MAX_WIDTH = 15_000     # points; wider than any real page
 
 
 def lines_in_order(page, words) -> tuple:
@@ -93,7 +94,7 @@ def _find_gutters(rows, x0, x1, min_prose=.35) -> list:
     min_prose: share of the rows of a column that have to be nearly as wide as the column.
     """
     width = x1 - x0
-    if width < 200 or len(rows) < 6:
+    if not 200 <= width <= MAX_WIDTH or len(rows) < 6:
         return []
     beside, crossing = _count_rows(rows, x0, int(width) + 2)
 

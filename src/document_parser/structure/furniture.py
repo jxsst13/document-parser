@@ -2,14 +2,24 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import NamedTuple
 
 from .lines import rows_of
+from .tables.cells import split_row
 
 # Document codes such as 2017N327125_01 change from version to version and carry no dose.
 DOCUMENT_CODE = re.compile(r"(?=\S*[A-Za-z_])(?=\S*\d\S*\d\S*\d\S*\d)\S{8,}")
-PAGE_NUMBER = re.compile(r"(page)?0(of0)?|0")             # as `_pattern` writes it
+MAX_CODE = 100              # characters; a longer "word" is no code, and searching it takes long
+# As `_read` writes a row:
+PAGE_NUMBER = re.compile(r"(page)?0(of0)?|0")
+SAYS_PAGE = re.compile(r"page0|0of0")
+# "Visit 2", "Dose level 3": such numbers advance from page to page where each page has its own heading
+COUNTED_THING = re.compile(r"\b(visit|part|table|figure|fig|cohort|section|chapter|appendix|annex|arm|group|day|week|month|cycle|step|"
+                           r"period|phase|study|question|item|case|example|amendment|level|site|schedule|form|exhibit|session|module|unit|"
+                           r"stage|option|scenario|experiment|trial|patient|subject|participant)s?[\s.:#]*(\d+)", re.I)
+# What is found beside a number of the text, but not beside a page number: "<5%", "(12)", "150."
+OF_TEXT = re.compile(r"[<>≤≥±=%()\[\]$€£+]|[.,;:]$")
 
 
 # ---- running headers and footers ------------------------------------------------
@@ -20,8 +30,8 @@ def strip_furniture(pages, tables) -> int:
     tables: for each page the boxes of its drawn grids. A line is furniture if the same text sits
     at the same height on many pages and nothing but furniture lies between it and the page edge.
     Numbers in it must be the same everywhere or advance with the page: "Page 7 of 90" is
-    furniture, "Cohort 2: 20 mg" is not. A table's repeated header row also looks like that, so
-    rows inside a drawn grid only count when the whole grid repeats.
+    furniture, "Cohort 2: 20 mg" and a heading "Visit 2" are not. A table's repeated header row also
+    looks like that, so rows inside a drawn grid only count when the whole grid repeats.
     """
     if len(pages) < 2:
         return 0
@@ -40,8 +50,17 @@ def strip_furniture(pages, tables) -> int:
 class _Row(NamedTuple):
     words: list
     base: float
-    pattern: str            # its text with all numbers replaced by 0
+    text: str
+    pattern: str            # the text with all numbers replaced by 0, without spaces and signs
     numbers: tuple
+
+    @property
+    def size(self):
+        return max(w.style.size for w in self.words)
+
+    @property
+    def bold(self):
+        return all(w.style.bold for w in self.words)
 
 
 class _Repeats:
@@ -52,6 +71,11 @@ class _Repeats:
         self.margins = (.22, .8) if n > 3 else (.1, .9)           # little evidence in a short file: only the very edge
         self.pages_needed = max(2, min(3, n)) if n < 12 else max(3, min(12, int(.06 * n)))
         self.rows = [[_read(words) for words in rows_of(p.words)] for p in pages]
+        styles = Counter()
+        for page in pages:
+            for w in page.words:
+                styles[w.style.size, w.style.bold] += len(w.text)
+        (self.body_size, self.body_bold), _ = styles.most_common(1)[0] if styles else ((0, False), 0)
         self.seen = defaultdict(dict)            # (pattern, at top, height) -> {page: the numbers in such rows}
         for page, rows in zip(pages, self.rows):
             for row in rows:
@@ -60,6 +84,16 @@ class _Repeats:
                     pattern, _, height = self._key(page, row, at_top)
                     for nearby in (height - 1, height, height + 1):
                         self.seen[pattern, at_top, nearby].setdefault(page.index, set()).add(row.numbers)
+        self.page_number_offset = self._page_number_offset(pages)
+
+    def _page_number_offset(self, pages):
+        """Printed page number minus position in the file, or None if the pages do not agree on one."""
+        votes = Counter()
+        for page, rows in zip(pages, self.rows):
+            in_margins = [row for row in rows if self.in_margin(page, row, True) or self.in_margin(page, row, False)]
+            votes.update({n - page.index for row in in_margins if row.numbers for n in (row.numbers[0], row.numbers[-1])})
+        offset, n_votes = votes.most_common(1)[0] if votes else (None, 0)
+        return offset if n_votes >= max(self.pages_needed, .4 * self.n_pages) else None
 
     def in_margin(self, page, row, at_top):
         top, bottom = self.margins
@@ -72,9 +106,18 @@ class _Repeats:
     def repeats(self, page, row, at_top):
         on_pages = self.seen.get(self._key(page, row, at_top), {})
         if len(on_pages) >= self.pages_needed and row.numbers:
+            counted = Counter(int(match[2]) for match in COUNTED_THING.finditer(row.text))
+
             def same_or_advancing(numbers, other_page):
-                return len(numbers) == len(row.numbers) and all(
-                    theirs in (mine, mine + other_page - page.index) for theirs, mine in zip(numbers, row.numbers))
+                if len(numbers) != len(row.numbers):
+                    return False
+                steps = [theirs - mine for theirs, mine in zip(numbers, row.numbers)]
+                n_pages_on = other_page - page.index
+                if any(step not in (0, n_pages_on) for step in steps):
+                    return False
+                if SAYS_PAGE.search(row.pattern):
+                    return True
+                return not any(step and row.numbers.count(number) <= counted[number] for number, step in zip(row.numbers, steps))
             on_pages = [p for p, rows in on_pages.items() if any(same_or_advancing(numbers, p) for numbers in rows)]
         if len(on_pages) < self.pages_needed:
             return False
@@ -83,13 +126,32 @@ class _Repeats:
         n_near = sum(1 for p in range(first, last) if p in on_pages)
         return n_near >= .3 * (last - first) or len(on_pages) >= .5 * self.n_pages
 
+    def is_title(self, row, neighbour):
+        """Few words, larger or bolder than the text, and not because the header is so as a whole."""
+        return len(row.words) <= 12 and (row.size > max(self.body_size, neighbour.size) + .4 or row.bold and not (self.body_bold or neighbour.bold))
+
+    def is_page_number(self, page, rows, k):
+        """Is row k, counted from the edge of the page, a page number that repeats() need not have seen elsewhere?"""
+        row = rows[k]
+        if len(row.words) > 5 or not PAGE_NUMBER.fullmatch(row.pattern) or OF_TEXT.search(row.text):
+            return False
+        if "page" in row.pattern or k + 1 == len(rows):
+            return True
+        # The last line of a paragraph may be just a number: a page number counts on, or stands apart
+        if len(row.numbers) == 1 and row.numbers[0] - page.index == self.page_number_offset:
+            return True
+        gap = abs(rows[k + 1].base - row.base)
+        usual_gap = abs(rows[k + 2].base - rows[k + 1].base) if k + 2 < len(rows) else 0
+        return gap > max(1.7 * row.size, 1.4 * usual_gap)
+
 
 def _read(words):
+    text = " ".join(w.text for w in words)
     pattern = re.sub(r"\d+", "#", "".join(w.text for w in words).lower())
     pattern = re.sub(r"\b[ivxl]+\b", "#", pattern)
     pattern = re.sub(r"\W+", "", pattern.replace("#", "0"))
-    numbers = re.findall(r"\d{1,9}", " ".join(DOCUMENT_CODE.sub("", w.text) for w in words))
-    return _Row(words, words[0].base, pattern, tuple(map(int, numbers)))
+    numbers = re.findall(r"\d{1,9}", " ".join(DOCUMENT_CODE.sub("", w.text) if len(w.text) < MAX_CODE else w.text for w in words))
+    return _Row(words, words[0].base, text, pattern, tuple(map(int, numbers)))
 
 
 def _furniture_at_edge(page, rows, boxes, at_top, repeats):
@@ -99,11 +161,14 @@ def _furniture_at_edge(page, rows, boxes, at_top, repeats):
         if not repeats.in_margin(page, row, at_top):
             break
         at_very_edge = row.base < .1 * page.height if at_top else row.base > .9 * page.height
-        is_page_number = at_very_edge and len(row.words) <= 5 and PAGE_NUMBER.fullmatch(row.pattern)
+        is_page_number = at_very_edge and repeats.is_page_number(page, rows, k)
         if not is_page_number and not repeats.repeats(page, row, at_top):
             # one odd line (a date, a section name) between furniture lines is still furniture
-            if not (at_very_edge and k + 1 < len(rows) and repeats.repeats(page, rows[k + 1], at_top)):
+            before_furniture = k + 1 < len(rows) and repeats.repeats(page, rows[k + 1], at_top)
+            if not (at_very_edge and before_furniture):
                 break
+            if repeats.is_title(row, rows[k + 1]):
+                continue
         x = row.words[0].x0
         table = next((n for n, (x0, y0, x1, y1) in enumerate(boxes) if x0 - 2 < x < x1 + 2 and y0 - 2 < row.base < y1 + 2), None)
         if table is not None and table not in repeated_tables:
@@ -133,11 +198,13 @@ class _NumberColumn(NamedTuple):
         return word.x1 if self.on_left else word.x0
 
 
-def strip_line_numbers(pages) -> int:
-    """Remove the 1, 2, 3 ... that some documents print beside every line."""
+def strip_line_numbers(pages, grids) -> int:
+    """Remove the 1, 2, 3 ... that some documents print beside every line. grids: the drawn grids of each page."""
     found = {}
-    for page in pages:
-        column = _number_column(page, True) or _number_column(page, False)
+    for page, page_grids in zip(pages, grids):
+        # numbers inside a table count its rows
+        tables = [g.bbox for g in page_grids if len({round(x / 4) for x, _, _ in g.v}) > 2]
+        column = _number_column(page, True, tables) or _number_column(page, False, tables)
         if column:
             found[page.index] = column
     if not found or len(found) < 2 and len(pages) > 2:
@@ -165,11 +232,12 @@ def strip_line_numbers(pages) -> int:
     return n_removed
 
 
-def _number_column(page, on_left):
+def _number_column(page, on_left, tables):
     """The line numbers on one side of a page, if it has any."""
     by_edge = defaultdict(list)
     for w in page.words:
-        if w.text.isdigit() and len(w.text) <= 5:
+        in_table = any(x0 <= w.x0 <= x1 and y0 <= w.base <= y1 for x0, y0, x1, y1 in tables)
+        if w.text.isdigit() and len(w.text) <= 5 and not in_table:
             by_edge[round((w.x1 if on_left else w.x0) / 4)].append(w)
     if not by_edge:
         return None
@@ -189,9 +257,17 @@ def _number_column(page, on_left):
         n_beyond = sum(1 for w in text if w.x1 < min(n.x0 for n in words))
     if n_beyond < .97 * len(text):
         return None                              # there is text on both sides of it
-    top, bottom = words[0].base - 3, words[-1].base + 3
-    rows_beside = len(rows_of([w for w in text if top < w.base < bottom and not w.sup]))
-    return _NumberColumn(words, on_left, 5 if steps.count(5) > n_rising / 2 else 1, rows_beside)
+    first, second = words[:2]
+    above = [w for w in text if 0 < first.base - w.base < 2 * (second.base - first.base)]
+    for row in rows_of(above):
+        cells = split_row(row, 1.5)
+        if len(cells) >= 3 and any(c[0].x0 < first.x1 and c[-1].x1 > first.x0 for c in cells):
+            return None                          # it has a heading, such as "No."
+    top, bottom = first.base - 3, words[-1].base + 3
+    rows = rows_of([w for w in text if top < w.base < bottom and not w.sup])
+    if sum(1 for row in rows if len(split_row(row, 1.5)) >= 3) > .5 * len(rows):
+        return None                              # the rows of a table without lines
+    return _NumberColumn(words, on_left, 5 if steps.count(5) > n_rising / 2 else 1, len(rows))
 
 
 def _continue_count(page, last):

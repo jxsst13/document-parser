@@ -20,7 +20,7 @@ from ..structure.links import attach_pdf_links, finish_links, set_anchors
 from . import pdf_figures as F
 from .pdf_blocks import Hyphens, Slot, gather_formulas, make_blocks, rejoin_rejected_titles
 from .pdf_extract import Extractor, bookmarks
-from .pdf_page import area, contains, is_inside
+from .pdf_page import Page, area, contains, is_inside
 from .pdf_text import MAX_CHARS
 from .pdf_tree import build_tree, find_title
 
@@ -43,8 +43,12 @@ def parse_pdf(source, password=None, images="reference", image_dir=None, image_d
     elif isinstance(source, os.PathLike):
         source = os.fspath(source)
     with _PDFIUM:
-        pdf = pdfium.PdfDocument(source, password=password)
         try:
+            pdf = pdfium.PdfDocument(source, password=password)
+        except pdfium.PdfiumError as e:
+            raise ValueError(f"cannot open this PDF: {e}") from None
+        try:
+            _open_forms(pdf)
             document, page_objects = _read(pdf, images, keep_headers, pages)
             if images == "extract":
                 F.save(pdf, document, {p.index: p for p in page_objects}, image_dir, image_dpi)
@@ -53,17 +57,40 @@ def parse_pdf(source, password=None, images="reference", image_dir=None, image_d
             pdf.close()
 
 
+def _open_forms(pdf):
+    """Needed to read what was filled in; the rest of a file with damaged forms is still worth reading."""
+    try:
+        pdf.init_forms()
+    except pdfium.PdfiumError:
+        pass
+
+
+def _read_pages(pdf, wanted):
+    """(pages, numbers of those that PDFium cannot open, which stay empty)"""
+    extractor, pages, unreadable = Extractor(pdf), [], []
+    for index in wanted:
+        try:
+            pages.append(extractor.page(index))
+        except pdfium.PdfiumError:
+            pages.append(Page(index, 612, 792))
+            unreadable.append(index + 1)
+    if len(unreadable) == len(pages):
+        raise ValueError("cannot read any page of this PDF; the file is damaged")
+    return pages, unreadable
+
+
 def _read(pdf, images, keep_headers, only_pages):
     """(Document, pages as extracted)"""
     n_pages = len(pdf)
     wanted = range(n_pages) if only_pages is None else sorted({n - 1 for n in only_pages if 1 <= n <= n_pages})
     if only_pages is not None and not wanted:
         raise ValueError(f"none of the requested pages exist; the file has pages 1 to {n_pages}")
-    extractor = Extractor(pdf)
-    pages = [extractor.page(i) for i in wanted]
+    pages, unreadable = _read_pages(pdf, wanted)
     warnings = _page_warnings(pages)
+    if unreadable:
+        warnings.append(f"Page(s) {_ranges(unreadable)} are damaged and were left out.")
     grids = [T.find_grids(p) for p in pages]
-    strip_line_numbers(pages)
+    strip_line_numbers(pages, grids)
     if not keep_headers:
         strip_furniture(pages, [[g.bbox for g in page_grids] for page_grids in grids])
     contents = read_toc(pages)
@@ -156,7 +183,7 @@ class _PageReader:
         self._read_figures(figures)
         for table, words in T.tables_between_rules(page, self.words, self.table_boxes + figures):
             self._add_table(table, words)
-        self.turned_text = _turned_text(page, self.table_boxes)
+        self.turned_text = _turned_text(page, [item for item in self.items if isinstance(item, Table)])
         if self.words:
             gutters, _ = find_columns(rows_of(self.words), min(w.x0 for w in self.words), max(w.x1 for w in self.words))
             for table, words in T.aligned_tables(self.words, gutters):
@@ -173,15 +200,19 @@ class _PageReader:
 
     def _read_drawn_tables(self, grids):
         page = self.page
-        insets = {}                              # box of a table -> [(box, text) of the tables inside it]
+        insets = {}                              # box of a table -> [(table inside it, its words)]
         for grid in sorted(grids, key=lambda g: area(g.bbox)):                 # the inner ones first
-            table, words = T.table_from_grid(grid, self.words, self.vocabulary, page.side, page.turn, bool(page.black),
-                                             insets.get(grid.bbox, ()))
+            inner = insets.get(grid.bbox, ())
+            inner_texts = [(t.bbox, T.flatten(t).strip()) for t, _ in inner]
+            table, words = T.table_from_grid(grid, self.words, self.vocabulary, page.side, page.turn, bool(page.black), inner_texts)
+            for (inner_table, inner_words), (_, text) in zip(inner, inner_texts):
+                if table is None or not any(text in c.raw for c in table.cells):
+                    self._add_table(inner_table, inner_words)                  # it found no place in the outer one
             if table is None or table.n_rows == 1 and T.highlighted_row(page, grid.bbox):
                 continue
             host = self._host_of(grid, grids)
             if host is not None and table.n_rows > 1 and table.n_cols > 1:
-                insets.setdefault(host.bbox, []).append((grid.bbox, T.flatten(table)))
+                insets.setdefault(host.bbox, []).append((table, words))
                 self._use(words)
             elif not any(contains(box, grid.bbox) for box in self.table_boxes):
                 self._add_table(table, words)
@@ -247,10 +278,12 @@ def _figures_by_caption(page, grids):
     return figures
 
 
-def _turned_text(page, table_boxes):
+def _turned_text(page, tables):
     """Lines of sideways or upside-down text that no table has used."""
+    texts_of_tables = [(table.bbox, " ".join(c.raw for c in table.cells)) for table in tables]
+
     def is_free(w):
-        return not any(is_inside(w, box) for box in table_boxes)
+        return not any(is_inside(w, box) and w.text in text for box, text in texts_of_tables)
     texts = []
     for angle in range(4):
         words = [w for w in page.side if w.style.angle == angle and is_free(w)]
@@ -350,4 +383,4 @@ def _usual_leading(lines_by_page, body):
 
 
 def _is_prose(b):
-    return b.item is None and b.nlines >= 3 and len(b.text) > 200 and re.search(r"[a-z,] [a-z]+.*\.", b.text)
+    return b.item is None and b.nlines >= 3 and len(b.text) > 200 and re.search(r"[a-z,] [a-z]+.*\.", b.text[:2000])

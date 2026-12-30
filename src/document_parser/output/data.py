@@ -5,7 +5,7 @@ import json
 import re
 
 from ..model import Cell, Document, Figure, Link, ListItem, Paragraph, Section, Table
-from ..structure.links import set_anchors
+from ..structure.links import clean_url, set_anchors
 
 
 def to_json(doc, indent=2) -> str:
@@ -89,12 +89,14 @@ def _block_from_dict(d):
     if kind == "figure":
         return Figure(page, box, d.get("caption"), text, d.get("path"))
     cells = [Cell(c["row"], c["col"], c["text"], c["rowspan"], c["colspan"], _links_from_dict(c)) for c in d["cells"]]
+    if any(not (0 <= c.row < d["n_rows"] and 0 <= c.col < d["n_cols"]) for c in cells):
+        raise ValueError("a cell lies outside its table")
     regions = [(r["page"], tuple(r["bbox"])) for r in d.get("regions", ())]
     return Table(page, box, d["n_rows"], d["n_cols"], cells, d["header_rows"], d.get("caption"), d["pages"], d.get("method", "ruled"), regions)
 
 
 def _links_from_dict(d):
-    return [Link(link["text"], link.get("url", ""), link.get("section", ""), link.get("source", "link")) for link in d.get("links", ())]
+    return [Link(link["text"], clean_url(link.get("url", "")), link.get("section", ""), link.get("source", "link")) for link in d.get("links", ())]
 
 
 # ---- YAML -----------------------------------------------------------------------------------

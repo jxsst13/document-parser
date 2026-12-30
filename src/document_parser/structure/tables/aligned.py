@@ -11,6 +11,7 @@ from ..titles import CAPTION
 from .cells import NUMERIC, cell_text, is_multi_part, rules_separate_single_rows, split_row, tidy
 from .grids import merge_rules
 
+MAX_WIDTH = 15_000           # points; 5 metres
 DOT_LEADER = re.compile(r"\.{4,}|(\. ){3,}|…")          # as on a contents page
 
 
@@ -55,19 +56,21 @@ def table_from_text(words, x0, x1, rules=(), method="rules", min_cols=2, side=()
     def add(row, col, text, is_bold=None, colspan=1):
         cells.append(Cell(row, col, text, 1, colspan))
         bold.append(is_bold)
-    first_body_row = 0
+    first_body_row, turned = 0, []
     if side:
         n_beside = _rows_beside(rows, side)      # flat column heads next to the turned ones
+        turned = [[] for _ in range(n_cols)]
+        for w in side:
+            turned[_column(xs, (w.x0 + w.x1) / 2)].append(w)
         if n_beside <= 1:
             flat = {p.first: cell_text(p.words) for row in rows[:n_beside] for p in row.parts}
-            turned = [[] for _ in range(n_cols)]
-            for w in side:
-                turned[_column(xs, (w.x0 + w.x1) / 2)].append(w)
             for col in range(n_cols):
                 text = cell_text([], None, turned[col], turn) if turned[col] else flat.get(col, "")
                 add(0, col, text, True if text else None)
             rows = rows[n_beside:]
             first_body_row = 1
+        if n_beside <= 1 or sum(map(bool, turned)) < 2:
+            turned = []                          # placed already, or in one column: the running header of a turned page
     n_rows = first_body_row + len(rows)
     for number, row in enumerate(rows, first_body_row):
         col = 0
@@ -84,6 +87,10 @@ def table_from_text(words, x0, x1, rules=(), method="rules", min_cols=2, side=()
             add(number, empty, "")
     if n_rows < 2:
         return None
+    for col, turned_words in enumerate(turned):  # several flat rows beside the turned heads
+        if turned_words:
+            head = next(c for c in cells if c.row == 0 and c.col <= col < c.col + c.colspan)
+            head.raw = f"{head.raw} {cell_text([], None, turned_words, turn)}".strip()
     table = tidy(cells, n_rows, n_cols, xs, None, bold)
     if table is None or table.n_cols < min_cols:
         return None
@@ -107,7 +114,7 @@ def _separators(split_lines, x0, x1):
     """Middle of each stretch of white space that (nearly) all lines leave free."""
     width = int(x1 - x0) + 3
     lines = [parts for parts in split_lines if len(parts) > 1]
-    if len(lines) < 2:
+    if len(lines) < 2 or width > MAX_WIDTH:
         return []
     covered = [0] * width                        # for each point across the table, how many lines have text there
     for parts in lines:

@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import ctypes as C
+import math
 
 import pypdfium2.raw as R
 
-from .pdf_page import area, overlap
+from .pdf_page import area, is_under, overlap
 
 MAX_OBJECTS = 40_000         # per page; beyond this the page is a plot, not a layout
 MAX_SEGMENTS = 60_000        # per page, looked at one by one
@@ -102,14 +103,23 @@ class GraphicsReader:
             return
 
         # Points are in the path's own space; its bounds are not.
-        segments, outlines, has_curves = _read_segments(obj, n, _with_own_matrix(obj, matrix))
+        own_matrix = _with_own_matrix(obj, matrix)
+        segments, outlines, has_curves = _read_segments(obj, n, own_matrix)
         straight = [self.to_box(*start, *end) for start, end in segments]
         if has_curves or any(x1 - x0 >= .8 and y1 - y0 >= .8 for x0, y0, x1, y1 in straight):
             if not is_white:
                 page.ink.append(box)
         elif is_stroked and not is_white:
-            for line in straight:
-                self._add_rule(line)
+            thickness = _stroke_width(obj, own_matrix)
+            for x0, y0, x1, y1 in straight:
+                self._add_rule((x0, y0, x1, y1))
+                if thickness > 5 and _is_black(rgb, alpha):                    # as good as a filled box
+                    half = thickness / 2
+                    self._add_black_box((x0 - half * (y1 > y0), y0 - half * (x1 > x0), x1 + half * (y1 > y0), y1 + half * (x1 > x0)))
+            if is_filled:
+                fill_rgb, fill_alpha = _color(obj, of_stroke=False)
+                if len(outlines) == 1 and _is_black(fill_rgb, fill_alpha):
+                    self._add_black_box(box)
         elif is_filled and is_white:
             if alpha > 200:                      # painted over a black box: that one was only a frame
                 page.black = [b for b in page.black if overlap(b, box) < .8 * area(b)]
@@ -125,9 +135,27 @@ class GraphicsReader:
             if self._add_rule(box) or area(box) >= .7 * self.page_area:
                 continue
             self.page.fills.append((*box, rgb[0] << 16 | rgb[1] << 8 | rgb[2]))
-            is_solid_black = not is_stroked and alpha >= 200 and max(rgb) < 45
-            if is_solid_black and box[3] - box[1] > 5 and box[2] - box[0] > 5:
+            if not is_stroked and _is_black(rgb, alpha) and box[3] - box[1] > 5 and box[2] - box[0] > 5:
                 self.page.black.append(box)
+
+
+    def _add_black_box(self, box):
+        """One made in an unusual way, so only if there is a word under it."""
+        page = self.page
+        if any(is_under(w, box) for w in page.words) or any(is_under(w, box, is_upright=False) for w in page.side + page.flipped):
+            page.black.append(box)
+
+
+def _is_black(rgb, alpha):
+    return rgb is not None and max(rgb) < 45 and alpha >= 200
+
+
+def _stroke_width(obj, matrix):
+    width = C.c_float()
+    if not R.FPDFPageObj_GetStrokeWidth(obj, width):
+        return 0
+    a, b, c, d, _, _ = matrix
+    return width.value * math.sqrt(abs(a * d - b * c))
 
 
 def _color(obj, of_stroke):

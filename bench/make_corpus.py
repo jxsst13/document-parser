@@ -3,13 +3,18 @@
 Each variant removes a cue parsers normally lean on. Writes <name>.pdf + <name>.truth.json.
 """
 
-import json, random, subprocess, sys, pathlib
+import json
+import pathlib
+import random
+import subprocess
+import sys
+
 from docx import Document
 from docx.enum.section import WD_ORIENT, WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Pt, RGBColor, Inches
+from docx.shared import Inches, Pt, RGBColor
 
 W = """subject dose treatment visit screening baseline safety efficacy endpoint assessment investigator
 protocol adverse event serious laboratory clinical response tumor plasma concentration placebo randomized

@@ -38,3 +38,11 @@ def test_cli_rejects_bad_arguments(tmp_path, capsys):
     for a in (["a.pdf", "-f", "xml"], ["a.pdf", "b.pdf"], ["a.pdf", "--chunk-chars", "5"], ["a.pdf", "-j", "0"]):
         with pytest.raises(SystemExit):
             main(a)
+
+
+def test_cli_goes_on_after_a_file_it_cannot_write(tmp_path, capsys, pdf):
+    for name in "ab":
+        (tmp_path / f"{name}.pdf").write_bytes(pdf)
+    (tmp_path / "out" / "a.md").mkdir(parents=True)          # in the way of the result
+    assert main([str(tmp_path / "a.pdf"), str(tmp_path / "b.pdf"), "-o", str(tmp_path / "out")]) == 1
+    assert (tmp_path / "out" / "b.md").is_file() and "a.pdf" in capsys.readouterr().err

@@ -1,5 +1,10 @@
 """Running headers and footers, page and line numbers."""
+import time
+
+import pytest
 from pdfkit import LOREM, PDF, md
+
+from document_parser import parse
 
 
 def test_opening_lines_that_differ_in_a_number_are_not_headers():
@@ -65,3 +70,64 @@ def test_reference_numbers_are_not_line_numbers():
                 d.text(100, 60 + 45 * k + 13 * j, l, 11)
     t = md(d)
     assert all(f"{k} Writer" in t or f"{k}. Writer" in t for k in range(1, 29) if k % 14 > 1)   # first and last of a page may pass for a header
+
+
+def test_last_line_of_a_page_that_is_just_a_number_stays():
+    d = PDF()
+    ends = {"dose given": "150.", "count of cells": "<5%", "age allowed": "(12)", "weight found": "131", "year of birth": "2019"}
+    for what, last in ends.items():
+        d.page().para(72, 80, LOREM).para(72, 676, [LOREM[0], f"and the highest {what} in this part of the whole study was equal to", last])
+        d.text(300, 760, str(len(d.pages)), 9)
+    t = md(d)
+    assert [last for last in ends.values() if f"equal to {last}" not in t] == []
+
+
+@pytest.mark.parametrize("heading", ["Visit {}", "Part {}", "Cohort {0}: 1{0} mg daily", "Dose level {}"])
+def test_numbered_heading_on_top_of_each_page_stays(heading):
+    d = PDF()
+    for n in range(1, 7):
+        d.page().text(72, 72, heading.format(n), 14, "b").para(72, 100, LOREM).text(300, 760, f"Page {n} of 6", 9)
+    t = md(d)
+    assert all(heading.format(n) in t for n in range(1, 7)) and "of 6" not in t
+
+
+def test_running_title_with_page_number_goes_whatever_its_type():
+    d = PDF()
+    for n in range(1, 9):
+        d.page().text(72, 60, f"{n} Somebody et al." if n % 2 == 0 else f"A paper about something {n}", 13, "b").para(72, 100, LOREM * 3)
+    t = md(d)
+    assert "Somebody" not in t and "A paper" not in t
+
+
+def test_title_above_a_repeated_header_line_stays():
+    d = PDF()
+    for n in range(6):
+        d.page().text(72, 40, f"{'ABCDEF'[n]} EVALUATION FORM", 14, "b").text(72, 60, "Study X-1, confidential", 9).para(72, 100, LOREM)
+    t = md(d)
+    assert "C EVALUATION FORM" in t and "confidential" not in t
+
+
+@pytest.mark.parametrize("ruled", [True, False])
+def test_column_that_numbers_the_rows_of_a_table_stays(ruled):
+    d, n = PDF(), 100
+    for _ in range(2):
+        rows = [["No.", "Sample", "Result"]] + [[str(n + k), f"blood sample {'abcdefghij'[k % 10]}", f"{k}.5 mg"] for k in range(1, 31)]
+        n += 30
+        d.page()
+        if ruled:
+            d.grid([72, 120, 300, 450], [60 + 20 * k for k in range(32)], rows)
+        else:
+            for k, row in enumerate(rows):
+                for x, c in zip((72, 120, 300), row):
+                    d.text(x, 70 + 20 * k, c, 10)
+    cells = [r[0] for t in parse(d.build()).tables for r in t.grid]
+    assert [c for c in cells if c.isdigit()] == [str(k) for k in range(101, 161)]
+
+
+def test_very_long_word_costs_nothing():
+    d = PDF()
+    for _ in range(2):
+        d.page().text(20, 60, "a" * 20000, 1)
+    started = time.perf_counter()
+    md(d)
+    assert time.perf_counter() - started < 3

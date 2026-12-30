@@ -1,6 +1,5 @@
 """parse() itself: options, wrong input, whole-document behaviour."""
 
-import pypdfium2
 import pytest
 from pdfkit import PDF, report
 
@@ -29,8 +28,8 @@ def test_bad_options():
             parse(b, **kw)
 
 
-def test_password(tmp_path):
-    with pytest.raises(pypdfium2.PdfiumError):
+def test_damaged_pdf():
+    with pytest.raises(ValueError, match="cannot open"):
         parse(b"%PDF-1.4 but nothing else")
 
 

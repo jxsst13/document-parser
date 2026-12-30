@@ -1,8 +1,10 @@
 """Word files."""
+import io
 import os
+import zipfile
 
 import pytest
-from docxkit import NS, docx, p, run
+from docxkit import NS, NUM, STYLES, docx, p, run
 from pdfkit import md
 
 from document_parser import parse
@@ -162,3 +164,96 @@ def test_same_word_picture_is_written_once(tmp_path):
     rels = "".join(f'<Relationship Id="r{n}" Type="image" Target="media/x.png"/>' for n in range(5))
     d = parse(docx("".join(map(pic, range(5))), {"word/media/x.png": b"data"}, rels), images="extract", image_dir=str(tmp_path))
     assert len(d.figures) == 5 and len(os.listdir(tmp_path)) == 1
+
+
+def math(content, namespace="http://schemas.openxmlformats.org/officeDocument/2006/math"):
+    return f'<w:p xmlns:m="{namespace}"><w:r><w:t>Dose is </w:t></w:r><m:oMath>{content}</m:oMath></w:p>'
+
+
+def m(text):
+    return f"<m:r><m:t>{text}</m:t></m:r>"
+
+
+@pytest.mark.parametrize("content, shown", [
+    (f"<m:m><m:mr><m:e>{m(1)}</m:e><m:e>{m(20)}</m:e></m:mr><m:mr><m:e>{m(3)}</m:e><m:e>{m(4)}</m:e></m:mr></m:m>", "[1, 20; 3, 4]"),
+    (f"<m:eqArr><m:e>{m('x=1')}</m:e><m:e>{m('2y=3')}</m:e></m:eqArr>", "x=1; 2y=3"),
+    (f"<m:sPre><m:sub>{m(6)}</m:sub><m:sup>{m(14)}</m:sup><m:e>{m('C')}</m:e></m:sPre>", "^(14)_(6)C"),
+    (f"<m:func><m:fName>{m('log')}</m:fName><m:e>{m('x')}</m:e></m:func>", "log x"),
+    ("<m:e>" * 600 + m("5x") + "</m:e>" * 600, "5x"),
+])
+def test_equations_keep_all_their_parts(content, shown):
+    assert f"Dose is {shown}" in parse(docx(math(content))).root.blocks[0].text
+
+
+def renamed(package, names=(), texts=()):
+    """The same Word file with other names for its parts and other text in them."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(package)) as old, zipfile.ZipFile(out, "w") as new:
+        for name in old.namelist():
+            data = old.read(name)
+            for before, after in texts:
+                data = data.replace(before.encode(), after.encode())
+            new.writestr(dict(names).get(name, name), data)
+    return out.getvalue()
+
+
+def test_equation_in_a_strict_file():
+    b = docx(math(m("5x"), "http://purl.oclc.org/ooxml/officeDocument/math"))
+    b = renamed(b, texts=[("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "http://purl.oclc.org/ooxml/wordprocessingml/main")])
+    assert "Dose is 5x" in parse(b).to_markdown()
+
+
+def test_styles_are_found_by_their_relationship():
+    kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"
+    b = docx(p("Intro", "H1") + p("text"), rels=f'<Relationship Id="s" Type="{kind}" Target="styles2.xml"/>')
+    assert "# 1 Intro" in parse(renamed(b, {"word/styles.xml": "word/styles2.xml"})).to_markdown()
+
+
+def test_text_with_its_reading_above_it():
+    ruby = "<w:ruby><w:rt><w:r><w:t>kana</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>KANJI</w:t></w:r></w:rubyBase></w:ruby>"
+    assert "before KANJI(kana) after" in parse(docx(f"<w:p>{run('before ')}<w:r>{ruby}</w:r>{run(' after')}</w:p>")).to_markdown()
+
+
+def test_what_cannot_be_read_is_reported():
+    assert "embedded document" in parse(docx(p("x") + '<w:altChunk r:id="r9"/>')).warnings[0]
+    deep = "<w:sdt><w:sdtContent>" * 45 + p("DEEP") + "</w:sdtContent></w:sdt>" * 45
+    d = parse(docx(p("x") + deep))
+    assert "DEEP" in d.to_markdown() or "nested too deeply" in d.warnings[0]
+
+
+def test_old_pictures_are_figures():
+    shape = '<v:shape xmlns:v="urn:schemas-microsoft-com:vml"><v:imagedata r:id="r1"/></v:shape>'
+    b = docx(f"<w:p>{run('Area = ')}<w:r><w:object>{shape}</w:object></w:r></w:p>", rels='<Relationship Id="r1" Type="x/image" Target="media/i.wmf"/>')
+    assert "Figure" in parse(b).to_markdown()
+
+
+def test_list_numbered_by_a_list_style():
+    numbering = NUM.replace('<w:num w:numId="1">', '<w:abstractNum w:abstractNumId="5"><w:numStyleLink w:val="L"/></w:abstractNum>'
+                            '<w:num w:numId="9"><w:abstractNumId w:val="5"/></w:num><w:num w:numId="1">', 1)
+    styles = STYLES.replace("</w:styles>", '<w:style w:type="numbering" w:styleId="L"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style></w:styles>')
+    item = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="9"/></w:numPr>'
+    b = renamed(docx(p("first", ppr=item) + p("second", ppr=item), styles=styles), texts=[(NUM, numbering)])
+    assert [block.marker for block in parse(b).root.blocks] == ["1", "2"]
+
+
+def test_file_that_marks_all_rows_as_header():
+    rows = "".join(f"<w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc>{p(a)}</w:tc><w:tc>{p(b)}</w:tc></w:tr>" for a, b in (("Arm", "Dose"), ("A", "5"), ("B", "5")))
+    t, = parse(docx(f"<w:tbl>{rows}</w:tbl>")).tables
+    assert t.header_rows == 1 and t.grid[1:] == [["A", "5"], ["B", "5"]]
+
+
+def test_spaces_around_struck_and_raised_text_stay():
+    b = docx("<w:p>" + run("take") + run(" 5", "<w:strike/>") + run(" 10 mg/m") + run("2 ", '<w:vertAlign w:val="superscript"/>') + run("3 times") + "</w:p>")
+    assert "take ~~5~~ 10 mg/m<sup>2</sup> 3 times" in parse(b).to_markdown()
+
+
+def test_bitmap_that_compresses_well_and_one_that_is_too_large(tmp_path, monkeypatch):
+    from document_parser.readers import word
+    picture = '<w:r><w:drawing><a:blip r:embed="r1"/></w:drawing></w:r>'
+    b = docx(f"<w:p>{run('text')}{picture}</w:p>", rels='<Relationship Id="r1" Type="x/image" Target="media/i.bmp"/>',
+             extra={"word/media/i.bmp": b"BM" + b"\xff" * 8_000_000})
+    parse(b, images="extract", image_dir=tmp_path)
+    assert [f.stat().st_size for f in tmp_path.iterdir()] == [8_000_002]
+    monkeypatch.setattr(word, "MAX_IMAGES", 1000)
+    d = parse(b, images="extract", image_dir=tmp_path / "none")
+    assert "text" in d.to_markdown() and "not written" in d.warnings[0]

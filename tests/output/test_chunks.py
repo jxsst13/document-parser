@@ -1,9 +1,11 @@
 """Pieces for search."""
 import json
 
+import pytest
 from pdfkit import LOREM, PDF
 
 from document_parser import parse, to_chunks, to_jsonl
+from document_parser.model import Cell, Document, Section, Table
 
 
 def test_chunks_follow_sections_and_respect_size(pdf):
@@ -30,3 +32,16 @@ def test_heading_without_text_is_in_the_chunks():
         d.text(72, 80 + 60 * k, t, s, "b")
     d.para(72, 300, LOREM)
     assert any("Age of at least 18" in c["text"] for c in to_chunks(parse(d.build())))
+
+
+def test_merged_cell_is_not_multiplied_without_limit():
+    n = 3000
+    cells = [Cell(0, 0, "word " * 100_000, n, 1)] + [Cell(k, 1, str(k)) for k in range(n)]
+    doc = Document(Section("", 0, 1, blocks=[Table(1, (), n, 2, cells)]), None, 1)
+    assert sum(len(c["text"]) for c in to_chunks(doc)) < 5_000_000
+    assert len(doc.to_markdown(tables="pipe")) < 5_000_000
+
+
+def test_size_must_make_sense(pdf):
+    with pytest.raises(ValueError):
+        to_chunks(parse(pdf), 0)

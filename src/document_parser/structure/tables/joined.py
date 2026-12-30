@@ -1,6 +1,8 @@
 """Tables that go on over a page break, and tables inside a cell."""
 from __future__ import annotations
 
+from .cells import NUMERIC
+
 
 def continues(a, b) -> bool:
     """Does table b continue table a from the page before?"""
@@ -85,18 +87,24 @@ def _tail_of_cut_row(a, b):
 def _move_tail_back(a, b):
     """Give the tail of a cut row, glued to b's header, back to the last row of a."""
     tail = _tail_of_cut_row(a, b) or {}
-    last_row = {c.col: c for c in a.cells if c.row + c.rowspan == a.n_rows}
+    last_row = {col: c for c in a.cells if c.row + c.rowspan == a.n_rows for col in range(c.col, c.col + c.colspan)}
     for c in b.cells:
-        if c.row == 0 and tail.get(c.col):
+        if c.row == 0 and tail.get(c.col) and c.col in last_row:
             c.raw = c.raw[:-len(tail[c.col])].strip()
             last_row[c.col].raw = (last_row[c.col].raw + " " + tail[c.col]).strip()
 
 
 def _repeated_header_rows(a, b):
-    """How many rows at the top of b repeat the top of a."""
+    """How many rows at the top of b repeat the header of a."""
     rows_a, rows_b = _row_texts(a, 6), _row_texts(b, 6)
+
+    def is_repeated_header(n):
+        if rows_a[n] != rows_b[n] or not any(rows_a[n]):
+            return False
+        # Two short rows with the same values may be data: "Baseline | 0" at the top of both pages
+        return n < a.header_rows or sum(1 for text in rows_a[n] if text) > 2 or not any(NUMERIC.match(text) for text in rows_a[n])
     n = 0
-    while n < min(len(rows_a), len(rows_b), b.n_rows - 1) and rows_a[n] == rows_b[n] and any(rows_a[n]):
+    while n < min(len(rows_a), len(rows_b), b.n_rows - 1) and is_repeated_header(n):
         n += 1
     return max(n, _same_header_words(a, b))
 

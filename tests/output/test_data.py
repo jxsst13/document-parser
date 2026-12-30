@@ -24,3 +24,14 @@ def test_yaml_strings(s):
     from document_parser.output.data import _yaml_lines
     data = {"k": s, "l": [s, {"m": s}], "empty": [], "none": {}}
     assert yaml.safe_load("\n".join(_yaml_lines(data, ""))) == data
+
+
+def test_json_from_elsewhere_is_checked(pdf):
+    d = parse(pdf).to_dict()
+    section = next(s for s in d["sections"][0]["children"] + d["sections"] if any(b["type"] == "table" for b in s["blocks"]))
+    table = next(b for b in section["blocks"] if b["type"] == "table")
+    table["cells"][0]["links"] = [{"text": "Name", "url": "javascript:alert(1)"}]
+    assert "javascript" not in from_dict(d).to_markdown()
+    table["cells"][0]["row"] = 9999
+    with pytest.raises(ValueError, match="outside"):
+        from_dict(d)
