@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 
+from ..structure.blocks import Block
 from ..structure.lines import BULLET, Line
 
 # "a)", "(3)", "iv."
@@ -16,30 +17,13 @@ PREFIXES = frozenset("anti non co pre post self well low high long short once tw
                      "one two three four six open double single cross".split())
 
 
-class Block:
+class PdfBlock(Block):
     """A run of lines with one style, or a table/figure in `item`."""
-    __slots__ = (
-        "lines", "nlines", "text", "page", "col", "item",
-        "size", "bold", "italic", "underline", "color", "body_size",
-        "distinct",         # looks different from the running text
-        "air",              # has more white space above than lines of a paragraph have
-        "apart",            # stands apart: short and centred, or with a bold opening
-        "shared_row",       # other text stands beside it
-        "runin",            # a title cut from the start of a paragraph
-        "marker",           # its bullet or list number
-        "tag",              # what the accessibility tags of the file call it
-        "dead",             # its text was moved elsewhere
-        "level", "source", "conf", "key", "depth",                # set by find_headings
-    )
+    __slots__ = ("lines", "col")
 
-    def __init__(self, lines=None, item=None, page=0):
-        self.lines, self.item, self.page = lines or [], item, page
-        self.nlines, self.text, self.col = len(self.lines), "", 0
-        self.size = self.body_size = self.color = 0
-        self.bold = self.italic = self.underline = False
-        self.distinct = self.air = self.apart = self.shared_row = self.runin = self.dead = False
-        self.marker = self.tag = self.key = None
-        self.level, self.source, self.conf, self.depth = 0, "", 0., 0
+    def __init__(self, lines=(), item=None, page=0):
+        super().__init__(page=page, item=item)
+        self.lines, self.nlines, self.col = lines, len(lines), 0
         if lines:
             first = lines[0]
             self.page, self.col, self.color, self.tag = first.page, first.col, first.color, first.role
@@ -124,7 +108,7 @@ def make_blocks(lines, body, leading, hyphens):
     for line in lines:
         if isinstance(line, Slot):
             end_block()
-            blocks.append(Block(item=line.item, page=line.page))
+            blocks.append(PdfBlock(item=line.item, page=line.page))
             continue
         if current and _starts_new_block(line, current, body, leading, page):
             end_block()
@@ -182,7 +166,7 @@ def _nearly_last(values):
 
 
 def _make_block(lines, body, page, hyphens):
-    b = Block(lines)
+    b = PdfBlock(lines)
     b.text = hyphens.join_lines([l.text for l in lines])
     b.body_size = body.size
     in_capitals = b.text.upper() == b.text and sum(c.isalpha() for c in b.text) > 3
@@ -294,7 +278,7 @@ def gather_formulas(blocks):
     def end_run():
         n_math = sum(1 for b in run if MATH.search(b.text))
         if len(run) >= 4 and n_math >= max(2, .25 * len(run)):
-            formula = Block([l for b in run for l in b.lines])
+            formula = PdfBlock([l for b in run for l in b.lines])
             formula.text = " ".join(b.text for b in run)
             formula.body_size, formula.air = run[0].body_size, run[0].air
             formula.shared_row = True            # so that it is never taken for a heading

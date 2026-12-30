@@ -10,6 +10,7 @@ import pypdfium2 as pdfium
 
 from ..model import Document, Figure, Paragraph, Table, plain
 from ..structure import tables as T
+from ..structure.blocks import Block
 from ..structure.columns import find_columns, lines_in_order
 from ..structure.contents import TocEntry, read_toc
 from ..structure.furniture import strip_furniture, strip_line_numbers
@@ -17,7 +18,7 @@ from ..structure.headings import find_headings
 from ..structure.lines import Line, join_words, rows_of
 from ..structure.links import attach_pdf_links, finish_links, set_anchors
 from . import pdf_figures as F
-from .pdf_blocks import Block, Hyphens, Slot, gather_formulas, make_blocks, rejoin_rejected_titles
+from .pdf_blocks import Hyphens, Slot, gather_formulas, make_blocks, rejoin_rejected_titles
 from .pdf_extract import Extractor, bookmarks
 from .pdf_page import area, contains, is_inside
 from .pdf_text import MAX_CHARS
