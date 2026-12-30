@@ -30,6 +30,16 @@ LETTER = re.compile(r"^[A-Z]\.\s+\S")
 CONTENTS = re.compile(r"^(table\s+of\s+contents?|contents|(list|table)\s+of\s+(in-?text\s+)?(tables?|figures?|appendices|attachments|tables\s+and\s+figures|abbreviations.*))(\s*\(?(continued|cont.?d?)\)?)?:?$", re.I)
 # back sections are often set smaller than the text, their heading included
 BACK = re.compile(r"^(references?|bibliography|literature(\s+cited)?|works\s+cited|list\s+of\s+references)$", re.I)
+# The sections nearly every report of a study has, and what usually follows them.
+CORE = (("introduction", re.compile(r"(introduction|background)$", re.I)),
+        ("methods", re.compile(r"((materials?|patients|subjects|participants|online|experimental)\s+(and\s+|&\s+)?)?methods?(\s+(and|&)\s+materials?)?$", re.I)),
+        ("results", re.compile(r"(results|findings)(\s+(and|&)\s+discussion)?$", re.I)),
+        ("discussion", re.compile(r"discussion(\s+(and|&)\s+conclusions?)?$", re.I)),
+        ("abstract", re.compile(r"abstract$", re.I)),
+        ("conclusion", re.compile(r"(summary\W.*\b)?(conclusions?|concluding remarks)(\W.*)?$", re.I)),
+        ("references", BACK))
+AFTER = re.compile(r"(acknowledg|funding|financial|conflicts? of|competing|declaration|disclosure|(data|code|materials?)\b.*\b(availab|shar|access)|"
+                   r"author|credit |contribut|ethic|supplement|supporting info|figure|tables?\b|institutional|informed consent|abbreviation|append)", re.I)
 CITATION = re.compile(r"\((19|20)\d\d[a-z]?\)\.\s")
 ENTRY = re.compile(r"^(?P<t>.*?\S)\s*(?P<d>(?:[.…_·‥]\s*){2,})?\s*(?P<p>\d{1,4}|[ivxl]{1,6})$")
 
@@ -356,6 +366,12 @@ def _letter_scheme(live):
     return out
 
 
+def _core(t):
+    """Which of the usual main sections this title names, if any."""
+    t = re.sub(r"[\s.:]+$", "", strip_number(plain(t)))
+    return next((k for k, r in CORE if r.match(t)), None)
+
+
 def _looks_like_heading(b, body):
     t = b.text
     if b.item is not None or b.dead or b.nlines > 3 or len(t) > 180 or CAPTION.match(t) or CITATION.search(t):
@@ -363,6 +379,8 @@ def _looks_like_heading(b, body):
     letters = sum(c.isalpha() for c in t)
     if letters < 3 or letters < .45 * len(t.replace(" ", "")) or b.shared_row or t.count(SUP_ON) > 1 or BULLET.match(t.split()[0]):
         return False
+    if b.nlines == 1 and b.air and _caps(t) and b.size > body.size - 2 and _core(t) not in (None, "abstract"):
+        return True                             # DISCUSSION on a line of its own needs no bold type
     if t[-1] in ".;," and not (b.size >= body.size + 1.5 and t[-1] == "."):
         return False
     if t[0].islower() or t[0] in "([\"“" or re.search(r"@|https?:|www\.", t):
@@ -545,6 +563,8 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
     last = [i for i in cand if BACK.match(live[i].text)]
     if len(last) == 1 and live[last[0]].source == "style" and live[last[0]].page > .5 * n_pages:
         live[last[0]].level = 1                      # one list of references closes the whole document
+    if not any(live[i].source in ("toc", "bookmark", "tag") for i in cand) and (local or not any(live[i].source == "number" for i in cand)):
+        _main_sections(live, cand)
     _close_gaps(live, cand, not local and any(live[i].source == "number" for i in cand))
 
 
@@ -585,6 +605,35 @@ def _refine(live, listed, anchored):
         for i in listed:
             lv = anchored[i][0]
             anchored[i] = (new[lv, sub[lv, live[i].key]], "toc")
+
+
+def _main_sections(live, cand):
+    """Introduction, Methods, Results, Discussion are peers; what looks the same in between belongs under them."""
+    found = {}
+    for n, i in enumerate(cand):                 # the last of each: a summary at the front repeats the names
+        name = _core(live[i].text)
+        if name:
+            found[name] = n
+    main = [found[k] for k in ("introduction", "methods", "results", "discussion") if k in found]
+    if len(main) < 3 or "methods" not in found or main != sorted(main) and len(main) < 4:
+        return
+    level = min(live[cand[n]].level for n in main)
+    top = max(_score(live[cand[n]].key) for n in main) + .3
+    first, last = min(main), max(main)
+    peers = {*main, *(found[k] for k in ("conclusion", "references", "abstract") if k in found)}
+    if any(live[i].level < level or _score(live[i].key) > top for i in cand[first:last]):
+        return                                   # parts or chapters stand above them
+    flat = False
+    for n in range(first, len(cand)):
+        b = live[cand[n]]
+        if n in peers or n > last and b.level <= level and AFTER.match(strip_number(b.text)):
+            b.level, flat = level, False
+        elif n > last and "discussion" not in found or n > max(peers):
+            break
+        elif b.level <= level:
+            b.level, flat = level + 1, True
+        elif flat:
+            b.level += 1
 
 
 def _score(k):

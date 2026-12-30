@@ -353,6 +353,7 @@ def strip_line_numbers(pages) -> int:
             if len(col) < 8:
                 continue
             up = sum(1 for a, b in zip(col, col[1:]) if int(b.text) - int(a.text) in (1, 5))
+            up5 = sum(1 for a, b in zip(col, col[1:]) if int(b.text) - int(a.text) == 5)
             if up < .9 * (len(col) - 1):
                 continue
             ids = set(map(id, col))
@@ -360,15 +361,39 @@ def strip_line_numbers(pages) -> int:
             edge = min(w.x0 for w in col) if not left else max(w.x1 for w in col)
             if rest and sum(1 for w in rest if (w.x0 > edge if left else w.x1 < edge)) < .97 * len(rest):
                 continue
-            hits.append((p, ids, len(col)))
+            beside = len(rows_of([w for w in rest if col[0].base - 3 < w.base < col[-1].base + 3 and not w.sup]))
+            hits.append((p, ids, len(col), left, col, beside, 5 if up5 > up / 2 else 1))
             break
     if len(hits) < 2 and len(pages) > 2:
         return 0
-    if sum(n for _, _, n in hits) < (25 if len(hits) == 1 else 12) * len(hits):
+    lines = sum(h[2] * h[6] for h in hits)       # every fifth number stands for five lines
+    if lines < (25 if len(hits) == 1 else 12) * len(hits):
         return 0                               # short numbered lists or table keys
-    for p, ids, _ in hits:
+    if lines < .6 * sum(h[5] for h in hits):
+        return 0                               # a number at the first line of each entry only: a list, such as references
+    full = {id(h[0]): h for h in hits}
+    drop, last = [], None
+    for p in pages:                            # a page with a few lines only: the count goes on where it stopped
+        h = full.get(id(p))
+        if h:
+            col, ids, last = h[4], h[1], h
+        elif not last:
+            continue
+        else:
+            edge = (lambda w: w.x1) if last[3] else (lambda w: w.x0)
+            at, n = edge(last[4][-1]), int(last[4][-1].text)
+            step = 5 if len(last[4]) > 1 and n - int(last[4][-2].text) == 5 else 1
+            col = []
+            for w in sorted((w for w in p.words if w.text.isdigit() and abs(edge(w) - at) < 6), key=lambda w: w.base):
+                if w.text == str(n + step):
+                    n += step
+                    col.append(w)
+            if not col:
+                continue
+            ids, last = set(map(id, col)), (*last[:4], col)
+        drop.append(len(col))
         p.words = [w for w in p.words if id(w) not in ids]
-    return sum(n for *_, n in hits)
+    return sum(drop)
 
 
 HEADNUM = re.compile(r"^(\d{1,2}(?:\.\d{1,2})+\.?|\d{1,2}\.)(?=[A-Z][A-Za-z]{2})")

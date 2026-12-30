@@ -97,7 +97,7 @@ reasoning and not on a measurement.
 - Reference headings are the bookmarks inside the PDFs. Some bookmarks are sentences, so "found" is a lower bound. Extra
   headings that are not bookmarked are not counted against the result; bold labels are the usual cause.
 - Two documents that never had numbers were checked by hand: 28 of 36 headings found on the first run, 32 after the fixes.
-- 170 automated tests, 88% line coverage, on Python 3.9, 3.12 and 3.13.
+- 178 automated tests, 88% line coverage, on Python 3.9, 3.12 and 3.13.
 
 ### Research papers
 
@@ -119,6 +119,24 @@ What the first 40 showed, each now fixed with a test:
 - Titles that run into their paragraph ("2.1. Design. The study ...") were missed. They need a number that fits and different lettering.
 - Text cropped out of a figure is invisible on the page but was in the output. It is now left out, with a warning.
 - Two ruled tables on one page could be merged or repeated.
+
+medRxiv papers have no bookmarks, so the headings on the website's version of each paper were the reference. 19 papers were used to find and
+fix problems (12 could be scored: 274 headings, found 84.7% before and 95.6% after). A second set of 14 was run once afterwards; 12 could be scored:
+
+| Unseen medRxiv papers, 468 headings | found | right level | right parent |
+| --- | --- | --- | --- |
+| Before the fixes | 69.2% | 95.1% | 95.7% |
+| After | 71.4% | 96.7% | 97.3% |
+
+The gain on unseen papers is small, because what they miss is different: labels that open a paragraph, and headings printed as plain text.
+Accepting those would turn ordinary short lines into headings. What was fixed:
+
+- Fonts without a real name ("CIDFont+F3"): bold and italic are now read from the embedded font file.
+- Line numbers on pages with only a few lines were left in the text.
+- Numbers of a reference list could be taken for line numbers and lost. This was also wrong in one of the earlier long documents.
+- Tables without any ruled lines, with numbers set to the right, were broken into pieces and their values scrambled.
+- When main sections and sub-sections look exactly the same, Introduction, Methods, Results and Discussion are placed above the others. This is the
+  one rule that relies on English words. It applies only when at least three of the four are there, and only if numbers, bookmarks and contents page say nothing.
 
 Not solved: the arrangement of formulas. That needs a model that reads the page as an image, which this library does without.
 

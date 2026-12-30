@@ -92,3 +92,42 @@ def test_formula_pieces_become_one_block():
     d.para(72, 240, LOREM)
     blocks = parse(d.build()).root.blocks
     assert len(blocks) == 3 and all(c in blocks[1].text for c in "Σα∞βγ∂")
+
+
+def report(names, style="b", number=False):
+    d, y = PDF(), 999
+    for n, t in enumerate(names):
+        if y > 600:
+            d.page()
+            y = 60
+        d.text(72, y, t, 11, style if isinstance(style, str) else style(t)).para(72, y + 24, LOREM)
+        y += 130
+    return parse(d.build())
+
+
+def test_main_sections_stand_above_headings_that_look_the_same():
+    doc = report(["Introduction", "Methods", "Study population", "Statistical analysis", "Results", "Main findings", "Discussion", "Funding", "References"])
+    assert [(s.level, s.title) for s in doc.walk()] == [
+        (1, "Introduction"), (1, "Methods"), (2, "Study population"), (2, "Statistical analysis"), (1, "Results"), (2, "Main findings"),
+        (1, "Discussion"), (1, "Funding"), (1, "References")]
+
+
+def test_same_looking_headings_stay_peers_without_the_main_sections():
+    doc = report(["Purpose", "Scope", "Methods", "Budget", "Staff", "Timeline"])
+    assert {s.level for s in doc.walk()} == {1}
+
+
+def test_plain_capitals_on_their_own_line_for_a_main_section():
+    doc = report(["INTRODUCTION", "METHODS", "RESULTS", "DISCUSSION:", "NOT A USUAL SECTION:"], lambda t: "r" if ":" in t else "b")
+    assert [s.title for s in doc.walk()] == ["INTRODUCTION", "METHODS", "RESULTS", "DISCUSSION:"]
+
+
+def test_table_without_rules_whose_numbers_are_set_to_the_right():
+    d = PDF().page().para(72, 60, LOREM)
+    rows = [("Group", "N", "%", "N", "%"), ("Age group",), ("Under 40", "10,071", "20.1", "71", "17.3"), ("40 to 64", "9,986", "9.9", "8", "2.0"), ("65 and over", "617", "1.2", "215", "52.8"),
+            ("Smoking",), ("Never", "41,575", "83.0", "323", "78.6"), ("Once", "4,483", "9.0", "58", "14.1"), ("Often", "661", "1.3", "5", "1.2")]
+    for k, r in enumerate(rows):
+        for x, c in zip((90 + 8 * (k > 1 and len(r) > 1), 280, 350, 420, 500), r):
+            d.text(x - (len(c) * 5 if x > 200 else 0), 200 + 14 * k, c, 10)
+    t, = parse(d.para(72, 360, LOREM).build()).tables
+    assert [tuple(c for c in r if c) for r in t.grid] == rows and t.n_cols == 5

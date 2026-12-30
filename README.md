@@ -64,7 +64,7 @@ and each section has the `id` they point to. Each search chunk has its `section_
 
 ## Measured
 
-On public PDFs of two kinds, long formally structured reports and arXiv research papers, on 4 cores. Other kinds may score differently.
+On public PDFs of two kinds, long formally structured reports and research papers (arXiv, medRxiv), on 4 cores. Other kinds may score differently.
 
 | | |
 | --- | --- |
@@ -85,10 +85,19 @@ are hidden from the parser here, as are accessibility tags; in normal use both h
 
 The last group is small, and its bookmarks include sentences and tick boxes that are not headings.
 
-| Research papers (27 files, 488 headings) | found | right level | right parent |
+| arXiv papers (27 files, 488 headings) | found | right level | right parent |
 | --- | --- | --- | --- |
 | As published | 92.0% | 98.7% | 97.3% |
 | Numbers erased | 70.1% | 91.8% | 85.7% |
+
+| medRxiv papers (12 files, 468 headings) | found | right level | right parent |
+| --- | --- | --- | --- |
+| As published | 71.4% | 96.7% | 97.3% |
+| Without one unusual paper (296 headings) | 84.8% | 97.6% | 98.0% |
+
+The reference for medRxiv is the list of headings on the website's version of each paper. One paper has 172 headings there, many of them
+labels that open a paragraph ("Estimated Cost: $500K ..."), and accounts for 89 of the 134 missed ones. Many of the others are printed as plain
+text, with no mark that they are headings.
 
 Level and parent are shares of the headings that were found.
 

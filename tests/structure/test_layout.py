@@ -54,3 +54,37 @@ def test_hyphen_kept_when_both_halves_are_words():
     d = PDF().page().para(72, 80, ["The low number of patients who received one dose each and a low-", "dose schedule with anti-", "inflammatory medicine as well as the treat-", "ment was noted."])
     t = md(d)
     assert "low-dose" in t and "anti-inflammatory" in t and "treatment" in t
+
+
+def numbered_lines(per_page, step=1):
+    d, n = PDF(), 0
+    for k in per_page:
+        d.page()
+        for i in range(k):
+            n += 1
+            d.text(100, 50 + 15 * i, f"words of the text on line number {'abcdefghij'[n % 10]} of it", 11)
+            if n % step == 0:
+                d.text(60, 50 + 15 * i, str(n), 8)
+    return md(d)
+
+
+def test_line_numbers_go_also_from_a_page_with_few_lines():
+    t = numbered_lines([30, 30, 3, 30, 2])
+    assert not any(c.isdigit() for c in t)
+
+
+def test_every_fifth_line_numbered():
+    assert not any(c.isdigit() for c in numbered_lines([45, 45, 45], step=5))
+
+
+def test_reference_numbers_are_not_line_numbers():
+    d, n = PDF(), 0
+    for _ in range(2):
+        d.page()
+        for k in range(14):
+            n += 1
+            d.text(60, 60 + 45 * k, str(n), 11)
+            for j, l in enumerate((f"Writer {'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[n % 26]}, Author B, Someone C. The title of a paper", "that goes on over a second line and even", "a third one. Journal of Things.")):
+                d.text(100, 60 + 45 * k + 13 * j, l, 11)
+    t = md(d)
+    assert all(f"{k} Writer" in t or f"{k}. Writer" in t for k in range(1, 29) if k % 14 > 1)   # first and last of a page may pass for a header

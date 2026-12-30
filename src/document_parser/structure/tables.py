@@ -707,11 +707,49 @@ def ruled_regions(page, words, taken):
     return out
 
 
+def _spaced_regions(rows):
+    """Tables without rules whose cells are centred or set to the right: found by the white space all rows share."""
+    segs = [_segments(r, 1.25) for r in rows]
+    out, i = [], 0
+    while i < len(rows):
+        if not _tabular(segs[i]):
+            i += 1
+            continue
+        last, j = i, i + 1
+        while j < len(rows) and j - last < 4:
+            size = rows[j][0].style.size
+            if rows[j][0].base - rows[j - 1][0].base > 2.6 * size or CAPTION.match(join_words(rows[j])):
+                break
+            if _tabular(segs[j]):
+                last = j
+            j += 1
+        block, sg = rows[i:last + 1], segs[i:last + 1]
+        full = [s for s in sg if len(s) >= 3]
+        if len(full) >= 5 and len(full) >= .5 * len(block):
+            ws = [w for r in block for w in r]
+            x0, x1 = min(w.x0 for w in ws) - 1, max(w.x1 for w in ws) + 1
+            edges = [x0, *_columns(sg, x0, x1), x1]
+            slot = lambda s: bisect_left(edges, (s[0].x0 + max(w.x1 for w in s)) / 2)
+            fits = sum(1 for s in full if len({slot(c) for c in s}) == len(s))
+            numbers = sum(1 for s in full for c in s if NUMERIC.match(c[0].text))
+            typical = sorted(map(len, full))[len(full) // 2]          # formulas and plots scatter over far more columns
+            if 4 <= len(edges) <= typical + 3 and fits >= .85 * len(full) and numbers >= .4 * sum(map(len, full)):
+                t = from_text(ws, x0, x1, (), "aligned", 3)
+                if t is not None:
+                    out.append((t, ws))
+        i = last + 1
+    return out
+
+
 def aligned_regions(page, words, gutters=()):
-    """Runs of rows whose text starts line up in columns, with no rules at all."""
+    """Runs of rows whose text lines up in columns, with no rules at all."""
     rows = rows_of(words)
     if len(rows) < 3 or gutters:
         return []
+    found = _spaced_regions(rows)
+    if found:
+        used = {id(w) for _, ws in found for w in ws}
+        return found + aligned_regions(page, [w for w in words if id(w) not in used], gutters)
     segs = [_segments(r, 1.25) for r in rows]
     out, i = [], 0
     while i < len(rows):

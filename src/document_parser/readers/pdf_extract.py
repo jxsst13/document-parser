@@ -16,6 +16,7 @@ import pypdfium2.raw as R
 from . import symbols
 from ..structure.links import clean_url
 
+NAMELESS = re.compile(r"(cidfont|font|tt|t|f|)[\W_]*f?\d*$", re.I)
 BOLD = re.compile(r"bold|black|heavy|semibold|demi|[-,]bd|medi(?!um)|cmbx", re.I)
 ITALIC = re.compile(r"ital|obli|[-,]it\b|cmti", re.I)
 MAX_OBJECTS = 40000      # per page; beyond this the page is a plot, not a layout
@@ -83,6 +84,25 @@ def _utf16(fn, *args):
     return buf.raw[:n - 2].decode("utf-16-le", "replace")
 
 
+def _own_style(font):
+    """(bold, italic) as the embedded font file states it, for fonts the PDF gives no real name."""
+    n = C.c_size_t()
+    if not R.FPDFFont_GetFontData(font, None, 0, n) or not 12 < n.value < 1 << 25:
+        return False, False
+    buf = (C.c_uint8 * n.value)()
+    if not R.FPDFFont_GetFontData(font, buf, n.value, n):
+        return False, False
+    data = memoryview(buf).cast("B")
+    if bytes(data[:4]) not in (b"\0\1\0\0", b"true", b"OTTO"):
+        return False, False
+    word = lambda at: int.from_bytes(data[at:at + 2], "big")
+    for at in range(12, 12 + 16 * min(word(4), 64), 16):
+        if bytes(data[at:at + 4]) == b"head":
+            style = word(int.from_bytes(data[at + 8:at + 12], "big") + 44)
+            return bool(style & 1), bool(style & 2)
+    return False, False
+
+
 class Extractor:
     def __init__(self, doc: pdfium.PdfDocument):
         self.doc = doc
@@ -103,6 +123,9 @@ class Extractor:
                 flags = R.FPDFFont_GetFlags(f)
                 bold = bool(BOLD.search(name)) or (flags > 0 and bool(flags & (1 << 18)))
                 italic = bool(ITALIC.search(name)) or (flags > 0 and bool(flags & (1 << 6)))
+                if NAMELESS.match(name):
+                    b, i = _own_style(f)
+                    bold, italic = bold or b, italic or i
             hit = self.fonts[key] = (name, bold, italic)
         return hit
 
