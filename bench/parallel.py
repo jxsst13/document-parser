@@ -3,28 +3,53 @@
 usage: parallel.py WORKERS FILE...
 Memory is the sum of PSS (shared pages counted once) over all processes, sampled every 20 ms.
 """
-import multiprocessing as mp, os, sys, threading, time
+import multiprocessing
+import os
+import sys
+import threading
+import time
+
 from document_parser import ParseError, parse_many
 
-def pss(pid):
+
+def memory_mb(pid):
     try:
         with open(f"/proc/{pid}/smaps_rollup") as f:
-            return next(int(l.split()[1]) for l in f if l.startswith("Pss:")) / 1024
+            return next(int(line.split()[1]) for line in f if line.startswith("Pss:")) / 1024
     except (OSError, StopIteration):
         return 0
 
-if __name__ == "__main__":
-    n, files = int(sys.argv[1]), sys.argv[2:]
-    peak, stop = [0.0], threading.Event()
-    def watch():
-        while not stop.wait(.02):
-            peak[0] = max(peak[0], pss(os.getpid()) + sum(pss(p.pid) for p in mp.active_children()))
-    w = threading.Thread(target=watch); w.start()
-    t, pages, failed = time.perf_counter(), 0, 0
-    for src, doc in parse_many(files, workers=n):
-        if isinstance(doc, ParseError):
-            failed += 1; print("FAILED", os.path.basename(src), doc)
+
+class PeakMemory(threading.Thread):
+    def __init__(self):
+        super().__init__()
+        self.peak, self.finished = 0, threading.Event()
+
+    def run(self):
+        while not self.finished.wait(.02):
+            pids = [os.getpid()] + [child.pid for child in multiprocessing.active_children()]
+            self.peak = max(self.peak, sum(map(memory_mb, pids)))
+
+    def stop(self):
+        self.finished.set()
+        self.join()
+        return self.peak
+
+
+def main(n_workers, files):
+    memory = PeakMemory()
+    memory.start()
+    started, n_pages, n_failed = time.perf_counter(), 0, 0
+    for path, document in parse_many(files, workers=n_workers):
+        if isinstance(document, ParseError):
+            n_failed += 1
+            print("FAILED", os.path.basename(path), document)
         else:
-            pages += doc.n_pages
-    sec = time.perf_counter() - t; stop.set(); w.join()
-    print(f"{len(files)} documents ({failed} failed), {pages} pages, {n} at a time: {sec:.1f} s, peak {peak[0]:.0f} MB for all processes together")
+            n_pages += document.n_pages
+    seconds, peak = time.perf_counter() - started, memory.stop()
+    print(f"{len(files)} documents ({n_failed} failed), {n_pages} pages, {n_workers} at a time: "
+          f"{seconds:.1f} s, peak {peak:.0f} MB for all processes together")
+
+
+if __name__ == "__main__":
+    main(int(sys.argv[1]), sys.argv[2:])

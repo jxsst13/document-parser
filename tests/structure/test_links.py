@@ -3,10 +3,11 @@ import json
 import time
 
 import pytest
-from document_parser import from_dict, parse, parse_many, to_chunks, to_json
-from document_parser.structure.links import clean_url, text_holders
 from docxkit import docx, p
 from pdfkit import LOREM, PDF
+
+from document_parser import from_dict, parse, parse_many, to_chunks, to_json
+from document_parser.structure.links import clean_url, text_holders
 
 
 def pdf(*texts, title="2 Dosing", first="1 Background"):

@@ -1,34 +1,60 @@
-"""Score parsed output against the generated ground truth."""
-import json, re, resource, sys, time, pathlib
+"""Score parsed output against the generated ground truth of make_corpus.py.
+
+usage: score.py FOLDER
+"""
+import difflib
+import json
+import pathlib
+import re
+import resource
+import sys
+import time
+
 from document_parser import parse
 
-n = lambda s: re.sub(r"\W+", "", s.lower())
 
-def lcs(a, b):
-    import difflib
-    return sum(m.size for m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks())
+def norm(text):
+    return re.sub(r"\W+", "", text.lower())
 
-def score(pdf, truth):
-    t0 = time.perf_counter(); d = parse(pdf); dt = time.perf_counter() - t0
-    got = [(s.level, n(s.title)) for s in d.walk()]; want = [(l, n(t)) for l, t in truth["headings"]]
-    tg = [g[1] for g in got]; tw = [w[1] for w in want]
-    hit = lcs(tg, tw); both = lcs(got, want)
-    # tables: exact cell matches after normalising, on the repeated-text grid
-    cells = ok = 0; whole = 0
-    ts = list(d.tables)
-    for t in truth["tables"]:
-        g = t["grid"]; tot = len(g) * len(g[0]); cells += tot
-        m = next((x for x in ts if x.caption and n(x.caption) == n(t["caption"])), None)
-        if not m: continue
-        same = sum(1 for a, b in zip(g, m.grid) for x, y in zip(a, b) if n(x) == n(y)) if m.n_cols == len(g[0]) else 0
-        ok += same; whole += same == tot and m.n_rows == len(g)
-    ps = {n(b.text) for s in d.root.walk() for b in s.blocks if b.kind in ("paragraph", "list_item")}
-    pok = sum(1 for p in truth["paras"] if n(p) in ps)
-    return dict(pages=d.n_pages, sec=round(dt, 2), found=f"{hit}/{len(want)}", extra=len(got) - hit, level_ok=f"{both}/{len(want)}",
-                tables=f"{whole}/{len(truth['tables'])}", n_tables=len(ts), cells=f"{ok}/{cells}", paras=f"{pok}/{len(truth['paras'])}", title=d.title == truth.get("title"))
+
+def n_in_same_order(a, b):
+    return sum(match.size for match in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks())
+
+
+def score_tables(tables, truth):
+    """(tables without any error, cells that are right, all cells). A merged cell counts in every place it covers."""
+    n_perfect = n_right = n_cells = 0
+    for expected in truth:
+        grid = expected["grid"]
+        size = len(grid) * len(grid[0])
+        n_cells += size
+        found = next((t for t in tables if t.caption and norm(t.caption) == norm(expected["caption"])), None)
+        if found is None or found.n_cols != len(grid[0]):
+            continue
+        same = sum(1 for row, other in zip(grid, found.grid) for a, b in zip(row, other) if norm(a) == norm(b))
+        n_right += same
+        n_perfect += same == size and found.n_rows == len(grid)
+    return n_perfect, n_right, n_cells
+
+
+def score(path, truth):
+    started = time.perf_counter()
+    document = parse(path)
+    seconds = time.perf_counter() - started
+    ours = [(section.level, norm(section.title)) for section in document.walk()]
+    expected = [(level, norm(title)) for level, title in truth["headings"]]
+    n_found = n_in_same_order([title for _, title in ours], [title for _, title in expected])
+    n_level = n_in_same_order(ours, expected)
+    n_perfect, n_right, n_cells = score_tables(document.tables, truth["tables"])
+    texts = {norm(block.text) for section in document.root.walk() for block in section.blocks if block.kind in ("paragraph", "list_item")}
+    n_paragraphs = sum(1 for text in truth["paras"] if norm(text) in texts)
+    return {"pages": document.n_pages, "sec": round(seconds, 2), "found": f"{n_found}/{len(expected)}", "extra": len(ours) - n_found,
+            "level_ok": f"{n_level}/{len(expected)}", "tables": f"{n_perfect}/{len(truth['tables'])}", "n_tables": len(document.tables),
+            "cells": f"{n_right}/{n_cells}", "paras": f"{n_paragraphs}/{len(truth['paras'])}", "title": document.title == truth.get("title")}
+
 
 if __name__ == "__main__":
-    for f in sorted(pathlib.Path(sys.argv[1]).glob("*.truth.json")):
-        pdf = f.with_name(f.name.replace(".truth.json", ".pdf"))
-        print(f"{pdf.stem:12}", score(pdf, json.loads(f.read_text())))
+    for file in sorted(pathlib.Path(sys.argv[1]).glob("*.truth.json")):
+        path = file.with_name(file.name.replace(".truth.json", ".pdf"))
+        print(f"{path.stem:12}", score(path, json.loads(file.read_text())))
     print("peak MB", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)

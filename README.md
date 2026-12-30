@@ -166,19 +166,28 @@ src/document_parser/
   pool.py        parse_many(): one process per document, with limits
   model.py       Document, Section, Paragraph, Table, Figure, Link ...
   readers/       open a file and turn it into a Document
-    pdf.py           PDF, start to end
-    pdf_extract.py   characters, lines, fills and links as PDFium gives them
-    pdf_figures.py   images and drawings
-    word.py          Word
-    symbols.py       Symbol and Wingdings characters
+    pdf.py             PDF, start to end; read this first
+      pdf_extract.py     one page as PDFium gives it, made upright (pdf_page.py says what a page holds)
+      pdf_text.py        characters to words          pdf_fonts.py     names and styles of fonts
+      pdf_graphics.py    lines, boxes, drawings       pdf_figures.py   finding and saving figures
+      pdf_blocks.py      lines to paragraphs          pdf_tree.py      paragraphs to sections, captions
+    word.py            Word, start to end
+      word_file.py       safe access to the archive   word_styles.py   styles and automatic numbering
+      word_text.py       text, links, equations       word_tree.py     paragraphs to sections, captions
+    symbols.py         characters of the Symbol and Wingdings fonts
   structure/     work out what the text is; used by both readers
-    layout.py        words to lines and columns, running headers and footers
-    headings.py      headings, their levels, the contents page
-    tables.py        tables, and joining them across pages
-    links.py         links and printed references
+    lines.py           words to lines
+    columns.py         columns and reading order
+    furniture.py       running headers and footers, line numbers
+    headings.py        which lines are headings, and their levels
+      titles.py          numbers and well-known names    styles.py     comparing how headings look
+      contents.py        the printed contents page
+    tables/            drawn.py and grids.py: drawn cells; aligned.py: few rules or none; joined.py: over several pages
+    links.py           links and printed references
   output/        write a Document
-    render.py        Markdown and plain dict
-    export.py        JSON, YAML, chunks, outline, and reading JSON back
+    markdown.py        Markdown, and the outline
+    data.py            dict, JSON and YAML, and reading JSON back
+    chunks.py          pieces for search
 ```
 
 A PDF goes through `readers/pdf_extract.py`, then `structure/`, then `output/`; `readers/pdf.py` runs the steps in order.
@@ -191,6 +200,7 @@ pip install -e ".[dev]"
 pytest                                          # tests/ has the same folders as src/document_parser/
 python bench/make_corpus.py corpus/synth && python bench/score.py corpus/synth
 python bench/headings_eval.py FILE.pdf ...      # with and without section numbers
+python bench/audit.py FILE.pdf ...              # time, memory, and words kept (needs poppler)
 python bench/parallel.py 4 FILE.pdf ...         # time and total memory
 python bench/demo.py PDF_DIR OUT_DIR            # original pages beside the output (needs poppler, markdown-it-py)
 ```

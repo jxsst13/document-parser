@@ -1,15 +1,16 @@
-"""Headings, their levels, and contents pages."""
-import pytest
+"""Which lines are headings, and their levels."""
+from pdfkit import LOREM, PDF, report
+
 from document_parser import parse
 from document_parser.structure.headings import _best_sequence
-from document_parser.structure.titles import NUMBER, number_depth
-from pdfkit import LOREM, PDF, md, report
 
 SECTIONS = [(1, "1", "Introduction"), (2, "1.1", "Background"), (3, "1.1.1", "Disease burden"), (3, "1.1.2", "Current care"),
             (2, "1.2", "Rationale"), (1, "2", "Objectives"), (2, "2.1", "Primary objective"), (2, "2.2", "Secondary objectives"),
             (1, "3", "Study design"), (2, "3.1", "Overview"), (3, "3.1.1", "Screening period"), (3, "3.1.2", "Treatment period"),
             (2, "3.2", "Dose rationale"), (1, "4", "Population"), (2, "4.1", "Inclusion criteria"), (2, "4.2", "Exclusion criteria"),
             (1, "5", "Statistics"), (2, "5.1", "Sample size")]
+
+
 SAME = {1: (12, "b"), 2: (12, "b"), 3: (12, "b")}
 
 
@@ -27,21 +28,6 @@ def test_numbers_give_levels_even_when_every_heading_looks_the_same():
 
 def test_without_numbers_type_size_gives_levels():
     assert got(parse(report(SECTIONS, numbers=False).build())) == want(False)
-
-
-def test_without_numbers_contents_indentation_gives_levels():
-    d = parse(report(SECTIONS, contents="indent", numbers=False, styles=SAME).build())
-    assert got(d) == want(False)
-    assert {s.source for s in d.walk()} == {"toc"}
-
-
-def test_flat_contents_page_falls_back_to_type_size():
-    assert got(parse(report(SECTIONS, contents="flat", numbers=False).build())) == want(False)
-
-
-def test_contents_page_is_not_repeated_in_the_output():
-    md = parse(report(SECTIONS, contents="indent").build()).to_markdown()
-    assert "....." not in md and md.count("Disease burden") == 1
 
 
 def test_bookmarks_give_levels():
@@ -89,20 +75,10 @@ def test_list_items_and_values_are_not_headings():
     assert "capsule" not in titles and "Fraction" not in titles
 
 
-@pytest.mark.parametrize("text,depth", [("1 Intro", 1), ("1.0 Intro", 1), ("4.2.1 Dose", 3), ("4.2.a. Prep", 3), ("Appendix 1 Forms", 1),
-                                        ("A.1 Tables", 2), ("Introduction", 0), ("A study", 0), ("12 weeks", 1)])
-def test_number_depth(text, depth):
-    assert number_depth(text) == depth
-
-
 def test_number_chain_outvotes_a_wrong_early_number():
     items = [(0, ("23",), 1.6), (1, ("1",), 1.6), (2, ("1", "1"), 2), (3, ("2",), 1.6), (4, ("7", "5"), .8), (5, ("2", "1"), 2), (6, ("3",), 1.6)]
     assert _best_sequence(items) == {1, 2, 3, 5, 6}
     assert _best_sequence([]) == set()
-
-
-def test_number_regex_ignores_abbreviations():
-    assert not NUMBER.match("e.g. this") and not NUMBER.match("USA is")
 
 
 def test_reference_list_set_small_closes_the_document_and_its_entries_are_not_headings():
@@ -111,20 +87,48 @@ def test_reference_list_set_small_closes_the_document_and_its_entries_are_not_he
     assert got(parse(d.build())) == want(False) + [(1, "References")]
 
 
-def test_contents_page_with_a_page_number_column_per_level():
-    d = PDF().page().text(200, 200, "A Study", 20, "b").page().text(72, 60, "Table of Contents", 14, "b")
-    names = [("Alpha part", 1), ("Beta detail", 2), ("Gamma detail", 2), ("Delta part", 1), ("Epsilon detail", 2), ("Zeta detail", 2)]
-    for k, (n, lv) in enumerate(names):
-        d.text(72 if lv == 1 else 110, 100 + 20 * k, n + " " + "." * (60 if lv == 1 else 40)).text(520 if lv == 1 else 420, 100 + 20 * k, str(k + 1))
-    for k, (n, _) in enumerate(names):
-        d.page().para(72, 80 + 9 * k, LOREM).text(72, 250 + 9 * k, n, 11).para(72, 290 + 9 * k, LOREM)
-    assert got(parse(d.build())) == [(lv, n) for n, lv in names]
+def test_roman_numbers_letters_and_run_in_titles():
+    d = PDF()
+    y = 0
+
+    def head(t, font="r", size=11):
+        nonlocal y
+        if y == 0 or y > 600:
+            d.page()
+            y = 60
+        d.text(72, y, t, size, font)
+        d.para(72, y + 24, LOREM)
+        y += 110
+    for t, f in (("I. INTRODUCTION", "b"), ("II. METHODS", "b"), ("A. Subjects", "i"), ("B. Data", "i"), ("III. RESULTS", "b"), ("A. Subjects seen", "i"), ("IV. DISCUSSION", "b")):
+        head(t, f, 9.5 if f == "b" else 11)
+    d.text(72, y, "A. Newton and I. Kant are thanked for their patience with this work.", 11)
+    got = [(s.level, s.title) for s in parse(d.build()).walk()]
+    assert got == [(1, "I. INTRODUCTION"), (1, "II. METHODS"), (2, "A. Subjects"), (2, "B. Data"), (1, "III. RESULTS"), (2, "A. Subjects seen"), (1, "IV. DISCUSSION")]
 
 
-def test_dose_table_is_not_a_contents_page():
-    d = PDF().page().para(72, 60, LOREM)
-    for k, (a, b) in enumerate([("Starting dose (mg)", 10), ("Usual dose (mg)", 20), ("Maximum daily dose (mg)", 40)]):
-        d.text(72, 130 + 32 * k, a + " " + "." * (80 - len(a))).text(500, 130 + 32 * k, str(b))
-    d.text(72, 178, "Reduce by half if creatinine clearance is below 30 mL/min.")
-    t = md(d)
-    assert "Maximum daily dose" in t and "Reduce by half" in t and "40" in t
+def headings_in(names, style="b"):
+    d, y = PDF(), 999
+    for n, t in enumerate(names):
+        if y > 600:
+            d.page()
+            y = 60
+        d.text(72, y, t, 11, style if isinstance(style, str) else style(t)).para(72, y + 24, LOREM)
+        y += 130
+    return parse(d.build())
+
+
+def test_main_sections_stand_above_headings_that_look_the_same():
+    doc = headings_in(["Introduction", "Methods", "Study population", "Statistical analysis", "Results", "Main findings", "Discussion", "Funding", "References"])
+    assert [(s.level, s.title) for s in doc.walk()] == [
+        (1, "Introduction"), (1, "Methods"), (2, "Study population"), (2, "Statistical analysis"), (1, "Results"), (2, "Main findings"),
+        (1, "Discussion"), (1, "Funding"), (1, "References")]
+
+
+def test_same_looking_headings_stay_peers_without_the_main_sections():
+    doc = headings_in(["Purpose", "Scope", "Methods", "Budget", "Staff", "Timeline"])
+    assert {s.level for s in doc.walk()} == {1}
+
+
+def test_plain_capitals_on_their_own_line_for_a_main_section():
+    doc = headings_in(["INTRODUCTION", "METHODS", "RESULTS", "DISCUSSION:", "NOT A USUAL SECTION:"], lambda t: "r" if ":" in t else "b")
+    assert [s.title for s in doc.walk()] == ["INTRODUCTION", "METHODS", "RESULTS", "DISCUSSION:"]

@@ -2,8 +2,9 @@
 import os
 
 import pytest
-from document_parser import ParseError, parse, parse_many
 from pdfkit import LOREM, PDF, report
+
+from document_parser import ParseError, parse, parse_many
 
 
 def test_parse_many_isolates_failures(tmp_path, pdf):

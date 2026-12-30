@@ -1,7 +1,8 @@
 """Pictures and drawings."""
 
-from document_parser import parse
 from pdfkit import LOREM, PDF
+
+from document_parser import parse
 
 
 def test_figures_ignore_reference_extract(tmp_path):

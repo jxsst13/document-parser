@@ -2,9 +2,10 @@
 import random
 
 import pytest
-from document_parser import parse
 from docxkit import docx, p
 from pdfkit import report
+
+from document_parser import parse
 
 
 @pytest.mark.parametrize("kind", ["pdf", "docx"])

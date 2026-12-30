@@ -2,9 +2,10 @@
 
 import pypdfium2
 import pytest
+from pdfkit import PDF, report
+
 import document_parser
 from document_parser import parse
-from pdfkit import PDF, report
 
 
 def test_page_selection_and_markers():

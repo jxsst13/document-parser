@@ -1,8 +1,7 @@
-"""Tables."""
-from document_parser import parse
-from document_parser.model import Cell, Table
-from document_parser.output.markdown import table_markdown
+"""Tables with drawn cells."""
 from pdfkit import LOREM, PDF
+
+from document_parser import parse
 
 ROWS = [["Visit", "Day", "Procedure"], ["Screening", "-28", "Consent"], ["Baseline", "1", "Randomise"], ["Follow-up", "30", "Phone call"]]
 
@@ -55,36 +54,6 @@ def test_merged_cells():
     assert "<table>" in doc.to_markdown(tables="html")
 
 
-def test_table_continues_on_next_page_with_repeated_header():
-    xs = [72, 200, 300, 450]
-    rows = [[f"Subject {n}", str(n), "Done"] for n in range(1, 61)]
-    head = ["Name", "Number", "Status"]
-    d = PDF()
-    for p in range(2):
-        part = [head] + rows[p * 30:p * 30 + 30]
-        d.page().text(72, 30, "Protocol ABC-123", 8).text(500, 770, f"Page {p + 1}", 8)
-        d.grid(xs, [80 + 21 * k for k in range(len(part) + 1)], part)
-    t = one(d)
-    assert t.pages == [1, 2] and t.grid == [head] + rows
-
-
-def test_two_different_tables_stay_apart():
-    d = PDF().page().grid([72, 200, 300], [100, 120, 140], [["a", "b"], ["c", "d"]])
-    d.para(72, 180, LOREM).grid([72, 150, 400], [260, 280, 300], [["e", "f"], ["g", "h"]])
-    assert [t.grid for t in parse(d.build()).tables] == [[["a", "b"], ["c", "d"]], [["e", "f"], ["g", "h"]]]
-
-
-def test_journal_table_with_horizontal_rules_only():
-    d = PDF().page().para(72, 60, LOREM)
-    rows = [["Arm", "Mean", "SD", "N"], ["Placebo", "4.1", "1.2", "50"], ["Low", "3.7", "1.1", "49"], ["High", "2.2", "0.9", "51"]]
-    for y in (120, 140, 205):
-        d.line(72, y, 430, y)
-    for i, r in enumerate(rows):
-        for x, c in zip((74, 200, 280, 360), r):
-            d.text(x, 134 + 20 * i, c, 10)
-    assert one(d).grid == rows
-
-
 def test_columns_told_by_gaps_in_row_borders():
     d, ys = PDF().page(), [100, 120, 150, 180, 210, 230]
     for y in ys:
@@ -99,15 +68,6 @@ def test_columns_told_by_gaps_in_row_borders():
     t = one(d)
     assert t.grid[1] == ["Dose for Period 1", "40 units per kg, rounded up to the next vial"]
     assert t.grid[3][0] == "Route" and t.n_rows == 5
-
-
-def test_aligned_table_without_any_rules():
-    d = PDF().page().para(72, 60, LOREM)
-    rows = [["Country", "Sites", "Enrolled", "Screened"], ["France", "12", "110", "150"], ["Japan", "8", "75", "91"], ["Brazil", "5", "60", "77"], ["Kenya", "3", "44", "52"]]
-    for i, r in enumerate(rows):
-        for x, c in zip((72, 220, 320, 420), r):
-            d.text(x, 150 + 15 * i, c, 10)
-    assert one(d).grid == rows
 
 
 def test_rotated_column_heads():
@@ -153,11 +113,6 @@ def test_tall_empty_panel_is_not_a_table():
     assert not r.tables and "Participants" in r.to_markdown()
 
 
-def test_pipe_rendering_escapes_and_folds_headers():
-    t = Table(1, (), 3, 2, [Cell(0, 0, "A"), Cell(0, 1, "x|y"), Cell(1, 0, "A"), Cell(1, 1, "b\nc"), Cell(2, 0, "<b>"), Cell(2, 1, "2*3")], 2)
-    assert table_markdown(t).split("\n") == ["| A | x\\|y / b<br>c |", "| --- | --- |", "| \\<b> | 2\\*3 |"]
-
-
 def test_redaction_bars_do_not_draw_a_table():
     d = PDF().page().para(72, 80, LOREM).rect(72, 78 + 60, 300, 78 + 74).rect(120, 78 + 74, 300, 78 + 88).rect(200, 152, 300, 180)
     d.para(72, 200, LOREM)
@@ -185,11 +140,3 @@ def test_bulleted_list_in_a_box_is_a_list():
         d.text(76, 196 + 15 * k, "!").text(100, 196 + 15 * k, t)
     r = parse(d.build())
     assert r.tables == [] and "- Clarified the text" in r.to_markdown()
-
-
-def test_rows_that_differ_only_in_a_sign_survive_stitching():
-    xs = [72, 200, 400]
-    d = PDF().page().grid(xs, [600, 620, 640, 660], [["Lab", "Rule"], ["ANC", "> 1000"], ["Hb", "9"]])
-    d.page().grid(xs, [60, 80, 100, 120], [["Lab", "Rule"], ["ANC", "< 1000"], ["ALT", "5"]])
-    t, = parse(d.build()).tables
-    assert t.grid == [["Lab", "Rule"], ["ANC", "> 1000"], ["Hb", "9"], ["ANC", "< 1000"], ["ALT", "5"]] and t.header_rows == 1

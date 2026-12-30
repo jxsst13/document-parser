@@ -2,9 +2,10 @@
 
 import pytest
 import yaml
-from document_parser.cli import main
 from docxkit import docx, p
 from pdfkit import LOREM, PDF
+
+from document_parser.cli import main
 
 
 def test_cli_batch(tmp_path, capsys, pdf):
