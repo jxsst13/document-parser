@@ -31,6 +31,9 @@ class Style:
         self.symbol = symbols.kind(font)
 
 
+CUT_OFF = Style(0, False, False, 0, "", 0, -1)          # text outside its clipping area: on no page a reader sees
+
+
 class Word:
     __slots__ = ("text", "x0", "y0", "x1", "y1", "base", "style", "glue", "sup")
 
@@ -44,7 +47,7 @@ class Word:
 
 class Page:
     __slots__ = ("index", "width", "height", "words", "hrules", "vrules", "fills", "ink",
-                 "images", "turn", "geom", "roles", "side", "black", "flipped", "clipped", "links")
+                 "images", "turn", "geom", "roles", "side", "black", "flipped", "clipped", "cut_off", "links")
 
     def __init__(self, index, width, height):
         self.index, self.width, self.height = index, width, height
@@ -54,6 +57,7 @@ class Page:
         self.side = []                       # words at a right angle to the page (rotated headers)
         self.turn, self.geom = 0, None       # how to get back to PDF space
         self.flipped = []                    # upside-down words
+        self.cut_off = False                 # held text outside its clipping area
         self.clipped = False                 # more characters than MAX_CHARS
         self.links = []                      # (words, bbox, url, (page, x, y))
         self.roles = {}                      # marked-content id -> structure role
@@ -115,6 +119,7 @@ class Extractor:
         raw = page.raw
         l, b, r, t = page.get_bbox()
         rot = (page.get_rotation() // 90) % 4
+        self.cut_off = False
         words, turned, clipped = self._words(page)
         # A sideways table on an unrotated page: turn the page so its text is upright.
         turn = (rot + turned(rot)) % 4
@@ -136,7 +141,7 @@ class Extractor:
             return (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))
 
         p = Page(i, w, h)
-        p.turn, p.geom, p.clipped = turn, (l, b, r, t), clipped
+        p.turn, p.geom, p.clipped, p.cut_off = turn, (l, b, r, t), clipped, self.cut_off
         seen = set()
         for text, x0, y0, x1, y1, ox, oy, st, glue in words:
             bx = box(x0, y0, x1, y1)
@@ -229,11 +234,14 @@ class Extractor:
                 obj_key = key
                 new = cache.get(key)
                 if new is None:
-                    new = cache[key] = self._style(tp, i, obj, mat, styles)
+                    new = cache[key] = CUT_OFF if obj and self._cut_off(obj) else self._style(tp, i, obj, mat, styles)
                 if new is not st:
                     st = new
                     if cur is not None:
                         cur = None
+            if st is CUT_OFF:
+                self.cut_off = True
+                continue
             if not loose(tp, i, prect):
                 continue
             x0, y0, x1, y1 = rect.left, rect.bottom, rect.right, rect.top
@@ -349,6 +357,31 @@ class Extractor:
             finally:
                 R.FPDFPage_CloseAnnot(an)
         return out
+
+    @staticmethod
+    def _cut_off(obj):
+        """Does the text lie outside its clipping area? A cropped figure still holds the page it was cut from."""
+        clip = R.FPDFPageObj_GetClipPath(obj)
+        n = R.FPDFClipPath_CountPaths(clip) if clip else 0
+        if not 0 < n < 50:
+            return False
+        l, b, r, t = (C.c_float() for _ in range(4))
+        if not R.FPDFPageObj_GetBounds(obj, l, b, r, t):
+            return False
+        x, y = C.c_float(), C.c_float()
+        for k in range(n):
+            m = R.FPDFClipPath_CountPathSegments(clip, k)
+            if not 3 < m < 200:
+                continue
+            xs, ys = [], []
+            for j in range(m):
+                if R.FPDFPathSegment_GetPoint(R.FPDFClipPath_GetPathSegment(clip, k, j), x, y):
+                    xs.append(x.value)
+                    ys.append(y.value)
+            if xs and max(xs) - min(xs) > 1 and max(ys) - min(ys) > 1 and (
+                    r.value < min(xs) or l.value > max(xs) or t.value < min(ys) or b.value > max(ys)):
+                return True
+        return False
 
     def _style(self, tp, i, obj, mat, styles):
         name, bold, italic = self._font(obj) if obj else ("", False, False)

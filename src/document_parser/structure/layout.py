@@ -98,7 +98,7 @@ def rows_of(words) -> list:
     return [r for r in out if r]
 
 
-def find_gutters(rows, x0, x1, min_gap=7.0) -> list:
+def find_gutters(rows, x0, x1, min_gap=7.0, prose=.35) -> list:
     """x positions of column gutters shared by the prose rows of a region."""
     width = x1 - x0
     if width < 200 or len(rows) < 6:
@@ -146,11 +146,47 @@ def find_gutters(rows, x0, x1, min_gap=7.0) -> list:
         for side, w in ((L, g - edges[i]), (Rr, edges[i + 2] - g)):
             full = sum(1 for v in side if v > .62 * w)
             some = sum(1 for v in side if v > 0)
-            if full < 4 or full < .35 * some:
+            if full < 4 or full < prose * some:
                 break
         else:
             out.append(g)
     return out
+
+
+def find_columns(rows, x0, x1) -> tuple:
+    """(gutters, region): region is None for the whole page, or the (top, bottom) baselines between
+    which the page has columns, as on a first page where title and abstract run across both."""
+    g = find_gutters(rows, x0, x1)
+    width = x1 - x0
+    if g or width < 200 or len(rows) < 12:
+        return g, None
+    segs = []
+    for r in rows:
+        s = []
+        for w in r:
+            if s and w.x0 - s[-1][1] < 7:
+                s[-1][1] = max(s[-1][1], w.x1)
+            else:
+                s.append([w.x0, w.x1])
+        segs.append(s)
+    best = (6.0, 0, 0)
+    for k in range(9):
+        x = x0 + width * (.34 + .04 * k)
+        run, start = 0.0, 0
+        for i, s in enumerate(segs):
+            across = any(a < x - 1 and b > x + 1 for a, b in s)
+            run += -1.5 if across else 1 if s[0][0] < x < s[-1][1] else .5
+            if run <= 0:
+                run, start = 0.0, i + 1
+            elif run > best[0]:
+                best = (run, start, i + 1)
+    _, a, b = best
+    if b - a < 12:
+        return [], None
+    # the region begins and ends with text that keeps to the columns
+    part = rows[a:b]
+    g = find_gutters(part, x0, x1, prose=.55)         # stricter: a small region may be a table
+    return (g, (part[0][0].base - 1, part[-1][0].base + 1)) if g else ([], None)
 
 
 def split_row(row, gutters, gap_em=1.6) -> list:
@@ -190,8 +226,9 @@ def page_lines(page, words) -> tuple:
         return [], []
     x0 = min(w.x0 for w in words)
     x1 = max(w.x1 for w in words)
-    gutters = find_gutters(rows, x0, x1)
-    segs = [Line(s, page.index) for r in rows for s in split_row(r, gutters)]
+    gutters, region = find_columns(rows, x0, x1)
+    within = lambda base: region is None or region[0] <= base <= region[1]
+    segs = [Line(s, page.index) for r in rows for s in split_row(r, gutters if within(r[0].base) else [])]
     if not gutters:
         segs.sort(key=lambda s: (round(s.base), s.x0))
         return segs, gutters
@@ -204,7 +241,7 @@ def page_lines(page, words) -> tuple:
         band.clear()
     for s in sorted(segs, key=lambda s: (s.base, s.x0)):
         spans = [g for g in gutters if s.x0 < g - 3 and s.x1 > g + 3]
-        if spans:
+        if spans or not within(s.base):
             flush()
             s.col = -1
             out.append(s)

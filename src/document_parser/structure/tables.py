@@ -6,6 +6,7 @@ from bisect import bisect_left
 from collections import Counter, defaultdict
 
 from ..model import Cell, Table
+from .headings import CAPTION
 from .layout import BULLET, join_words, rows_of
 
 TOL = 3.0
@@ -650,6 +651,14 @@ def from_text(words, x0, x1, hlines=(), method="rules", min_cols=2, side=(), tur
     return t
 
 
+def highlighted_row(page, bb):
+    """Is this shaded strip one row of a table that has only horizontal rules?"""
+    if any(bb[1] - 2 < v[1] and v[2] < bb[3] + 2 and bb[0] - 2 < v[0] < bb[2] + 2 for v in page.vrules):
+        return False
+    wide = [r[0] for r in _merge_rules(page.hrules) if abs(r[1] - bb[0]) < 8 and abs(r[2] - bb[2]) < 8]
+    return any(y < bb[1] - 6 for y in wide) and len(wide) > 2
+
+
 def ruled_regions(page, words, taken):
     """Spans between horizontal rules of equal extent (journal-style tables)."""
     rules = [r for r in _merge_rules(page.hrules) if r[2] - r[1] > 60 and
@@ -658,7 +667,7 @@ def ruled_regions(page, words, taken):
     for i, r in enumerate(rules):
         if i in used:
             continue
-        grp = [i]
+        grp, foot = [i], []
         for j in range(i + 1, len(rules)):
             q = rules[j]
             if j in used or abs(q[1] - r[1]) > 4 or abs(q[2] - r[2]) > 4:
@@ -668,12 +677,18 @@ def ruled_regions(page, words, taken):
             if mid:
                 rows = rows_of(mid)
                 multi = sum(1 for z in rows if len(_segments(z)) > 1)
+                cap = next((k for k, z in enumerate(rows) if CAPTION.match(join_words(z))), None)
+                if cap is not None and grp[1:]:     # the next table begins here; this one has no rule at its foot
+                    rows = rows[:cap]
+                    if len(rows) > 1 and sum(1 for z in rows if len(_segments(z)) > 1) >= .7 * len(rows):
+                        foot = [max(w.y1 for w in rows[-1]) + 1]
+                    break
                 if multi < .5 * len(rows) or q[0] - y0 > .85 * page.height:
                     break
             grp.append(j)
         if len(grp) < 2:
             continue
-        ys = [rules[k][0] for k in grp]
+        ys = [rules[k][0] for k in grp] + foot
         inside = [w for w in words if ys[0] < w.base < ys[-1] + 2 and r[1] - 6 < (w.x0 + w.x1) / 2 < r[2] + 6]
         if len(inside) < 4:
             continue
@@ -685,6 +700,9 @@ def ruled_regions(page, words, taken):
             continue
         t.bbox = (r[1], ys[0], r[2], ys[-1])
         used.update(grp)
+        used.update(k for k, q in enumerate(rules) if ys[0] <= q[0] <= ys[-1] and q[1] > r[1] - 4 and q[2] < r[2] + 4)
+        ids = set(map(id, inside))
+        words = [w for w in words if id(w) not in ids]
         out.append((t, inside))
     return out
 

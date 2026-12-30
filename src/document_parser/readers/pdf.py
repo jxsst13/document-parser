@@ -10,9 +10,9 @@ import pypdfium2 as pdfium
 
 from ..model import Document, Figure, ListItem, Paragraph, Section, Table, plain
 from ..structure.headings import CAPTION, TocEntry, find_headings, norm, read_toc
-from ..structure.layout import BULLET, PLAIN, Line, find_gutters, join_words, page_lines, rows_of, strip_furniture, strip_line_numbers
+from ..structure.layout import BULLET, PLAIN, Line, find_columns, join_words, page_lines, rows_of, strip_furniture, strip_line_numbers
 from ..structure.links import attach_pdf, finish, slugs
-from ..structure.tables import aligned_regions, can_stitch, flatten, from_lattice, lattices, ruled_regions, stitch, _sideways
+from ..structure.tables import aligned_regions, can_stitch, flatten, from_lattice, highlighted_row, lattices, ruled_regions, stitch, _sideways
 from . import pdf_figures as F
 from .pdf_extract import MAX_CHARS, Extractor, bookmarks
 
@@ -23,12 +23,12 @@ class Blk:
     """A run of lines with one style, or a table/figure item."""
     __slots__ = ("lines", "text", "page", "size", "bold", "italic", "underline", "color", "nlines", "item",
                  "distinct", "shared_row", "air", "tag", "dead", "level", "source", "conf", "key", "depth",
-                 "body_size", "col", "marker")
+                 "body_size", "col", "marker", "apart", "runin")
 
     def __init__(self, lines=None, item=None, page=0):
         self.lines, self.item, self.page = lines or [], item, page
         self.dead, self.level, self.depth, self.tag, self.air = False, 0, 0, None, False
-        self.distinct = self.shared_row = False
+        self.distinct = self.shared_row = self.apart = self.runin = False
         self.source, self.conf, self.marker, self.col, self.text, self.nlines = "", 0., None, 0, "", 0
         self.size = self.body_size = 0
         self.bold = self.italic = self.underline = False
@@ -170,9 +170,9 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
     blank = [p.index + 1 for p in pages if not p.words and p.images]
     if blank:
         warnings.append(f"No text layer on {len(blank)} page(s) (scanned?): {_ranges(blank)}. OCR is out of scope.")
-    black = [p.index + 1 for p in pages if p.black]
-    if black:
-        warnings.append(f"Blacked-out areas on page(s) {_ranges(black)}; any text beneath them was left out.")
+    cut = [p.index + 1 for p in pages if p.cut_off]
+    if cut:
+        warnings.append(f"Text beyond the edge of its frame on page(s) {_ranges(cut)} was left out: it is in the file but not visible on the page.")
     long = [p.index + 1 for p in pages if p.clipped]
     if long:
         warnings.append(f"Page(s) {_ranges(long)} hold more than {MAX_CHARS} characters; the rest of the text on them was left out.")
@@ -189,7 +189,7 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
     hy = Hyphens(pages)
 
     # -- per page: tables, figures, lines
-    lines_by_page, stray = [], []
+    lines_by_page, stray, black = [], [], []
     for p, ls in zip(pages, lats):
         words, slots, taken = p.words, [], []
         drawings = F.drawings(p, ls) + _captioned_figures(p, ls)
@@ -199,7 +199,7 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
         for lat in sorted(ls, key=lambda q: area(q.bbox)):
             holes = nested.get(lat.bbox, ())
             t, inside = from_lattice(lat, words, hy.vocab, p.side, p.turn, bool(p.black), holes)
-            if t is None:
+            if t is None or t.n_rows == 1 and highlighted_row(p, lat.bbox):
                 continue
             outer = [q for q in ls if q is not lat and F.contains(q.bbox, lat.bbox, 1) and area(q.bbox) > 1.15 * area(lat.bbox)
                      and len(q.h) + len(q.v) > 4]
@@ -217,6 +217,8 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
             taken.append(t.bbox)
             slots.append(t)
         figs = F.figures(p, drawings, taken)
+        if any(not any(F.contains(q, bb) and area(q) > 3 * area(bb) for q in figs) for bb in p.black):     # part of a drawing is no redaction
+            black.append(p.index + 1)
         for bb in figs:
             over = rows_of([w for w in words if F.inside(w, bb)])
             label = []
@@ -236,7 +238,7 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
         stray += [(p, t) for t in _turned_text(p, taken)]
         rows = rows_of(words)
         if rows:
-            gut = find_gutters(rows, min(w.x0 for w in words), max(w.x1 for w in words))
+            gut, _ = find_columns(rows, min(w.x0 for w in words), max(w.x1 for w in words))
             for t, ws in aligned_regions(p, words, gut):
                 ids = set(map(id, ws))
                 words = [w for w in words if id(w) not in ids]
@@ -254,6 +256,9 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
         p.links = [(t, a, url, to) for ws, a, url, to in p.links if (t := join_words(ws).strip(" ,;:.)(]["))]
         p.words = p.side = p.flipped = None if images != "extract" else []
         p.hrules = p.vrules = p.fills = p.ink = ()
+
+    if black:
+        warnings.append(f"Blacked-out areas on page(s) {_ranges(black)}; any text beneath them was left out.")
 
     # Text at another angle: once per wording, unless it is a mark repeated in the margins.
     often = Counter(t for _, t in stray)
@@ -286,10 +291,15 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
     blocks = []
     for ls in lines_by_page:
         blocks += _blocks(ls, body, leading, hy)
+    blocks = _formulas(blocks)
     prose0 = any(b.item is None and b.page == (pages[0].index if pages else 0) and b.nlines >= 3 and
                  len(b.text) > 200 and re.search(r"[a-z,] [a-z]+.*\.", b.text) for b in blocks)
     title = _title(blocks, body, marks, toc, len(doc))
     find_headings(blocks, body, marks, toc, len(doc), prose0)
+    for a, b in zip(blocks, blocks[1:]):
+        if a.runin and not a.level:                     # not a heading after all
+            b.text, b.lines, b.marker, a.dead = f"{a.text} {b.text}", a.lines + b.lines, a.marker, True
+            b.nlines = len(b.lines)
     root = _assemble(blocks, title, body, hy)
     d = Document(root, title, len(doc), warnings)
     slugs(d)
@@ -355,23 +365,36 @@ def _blocks(ls, body, leading, hy):
         if isinstance(l, Line):
             baselines[l.col, round(l.base / 2)] += 1
     edge = _full(ls)
+    margins = _margins(ls)
 
     def flush():
-        if cur:
-            b = Blk(list(cur))
-            b.text = _join_lines([l.text for l in cur], hy)
-            b.body_size = body.size
-            b.distinct = (b.size >= body.size + .8 or b.bold and not body.bold or b.underline or
-                          (b.italic and not body.italic) or (b.color != body.color and b.size >= body.size) or
-                          (len(b.text) > 3 and b.text.upper() == b.text and sum(c.isalpha() for c in b.text) > 3))
-            b.shared_row = baselines[cur[0].col, round(cur[0].base / 2)] > 1
-            w = cur[0].words
-            if len(w) > 1 and (BULLET.match(w[0].text) or LIST.match(w[0].text)) and not w[0].sup:
-                b.marker = w[0].text
-            elif len(w[0].text) > 1 and re.match(r"^[•‣◦●○■□☐☑☒✓✗▪▫➢➤►❖\uf0b7\uf0a7\uf0d8]", w[0].text):
-                b.marker = w[0].text[0]
-            out.append(b)
-            cur.clear()
+        head = _run_in(cur, body)
+        if head:
+            add(head[0])
+            out[-1].runin = True
+            add(head[1])
+        elif cur:
+            add(cur)
+        cur.clear()
+
+    def add(cur):
+        b = Blk(list(cur))
+        b.text = _join_lines([l.text for l in cur], hy)
+        b.body_size = body.size
+        b.distinct = (b.size >= body.size + .8 or b.bold and not body.bold or b.underline or
+                      (b.italic and not body.italic) or (b.color != body.color and b.size >= body.size) or
+                      (len(b.text) > 3 and b.text.upper() == b.text and sum(c.isalpha() for c in b.text) > 3))
+        b.shared_row = baselines[cur[0].col, round(cur[0].base / 2)] > 1
+        w = cur[0].words
+        if len(w) > 1 and (BULLET.match(w[0].text) or LIST.match(w[0].text)) and not w[0].sup:
+            b.marker = w[0].text
+        elif len(w[0].text) > 1 and re.match(r"^[•‣◦●○■□☐☑☒✓✗▪▫➢➤►❖\uf0b7\uf0a7\uf0d8]", w[0].text):
+            b.marker = w[0].text[0]
+        left, right = margins[b.col]
+        b.apart = b.nlines <= 3 and all(abs(l.x0 + l.x1 - left - right) < 8 and l.x0 - left > .06 * (right - left) for l in cur)
+        if b.nlines <= 3 and len(w) > 2 and re.match(r"([A-Z]|[IVX]+)\.$", w[0].text) and w[0].style.bold and w[1].style.bold and not body.bold:
+            b.apart = True                            # a bold opening, whatever formula the title holds
+        out.append(b)
     prev = None
     for l in ls:
         if isinstance(l, Slot):
@@ -391,9 +414,9 @@ def _blocks(ls, body, leading, hy):
             soft = abs(l.size - p.size) <= .6 and not (l.bold or p.bold or l.underline or p.underline)
             # A paragraph may open bold and continue plain, line by line, when nothing else separates it
             runon = abs(l.size - p.size) <= .6 and not fits and l.text[:1].islower()
-            centred = abs((l.x0 + l.x1) - (p.x0 + p.x1)) < 6 and abs(l.x0 - p.x0) > 4
+            middle = abs((l.x0 + l.x1) - (p.x0 + p.x1)) < 6 and abs(l.x0 - p.x0) > 4
             brk = (l.col != p.col or gap <= .3 or gap > max(1.22 * leading, 1.35) * (1.1 if l.size > body.size + .8 else 1)
-                   or starts or not (same or soft or runon) or (fits and not (centred and same)))
+                   or starts or p.italic and not l.italic and MULTI.match(cur[0].words[0].text) or not (same or soft or runon) or (fits and not (middle and same)))
             if brk:
                 flush()
         cur.append(l)
@@ -408,6 +431,82 @@ def _blocks(ls, body, leading, hy):
                 b.air = (b.lines[0].base - prev.lines[-1].base) / max(b.size, 1) > 1.25 * leading
         prev = b
     return out
+
+
+MATH = re.compile("[\u0370-\u03ff\u2032\u2061-\u2064\u2190-\u2263\u2266-\u22ff\u27e8\u27e9\u2a00-\u2aff\U0001d400-\U0001d7ff]")
+
+
+def _formulas(blocks):
+    """Put the scattered pieces of a displayed formula (limits, fractions, indexes) into one block.
+
+    Their arrangement is lost in plain text either way; one line that says so little is easier to
+    skip than thirty.
+    """
+    out, run = [], []
+
+    def flush():
+        maths = sum(1 for b in run if MATH.search(b.text))
+        if len(run) >= 4 and maths >= max(2, .25 * len(run)):
+            b = Blk([l for q in run for l in q.lines])
+            b.text, b.body_size, b.air = " ".join(q.text for q in run), run[0].body_size, run[0].air
+            b.distinct, b.shared_row = False, True
+            out.append(b)
+        else:
+            out.extend(run)
+        run.clear()
+    for b in blocks:
+        piece = b.item is None and not b.runin and len(b.text) < 160 and not re.search(r"[^\W\d_]{4,}\s+[^\W\d_]{3,}", b.text) and \
+            not (b.distinct and b.bold) and not re.search(r"[A-Za-z]{6}", b.text) and not (b.marker and re.search(r"[A-Za-z]{3}", b.text))
+        if piece and run and (b.page != run[-1].page or b.col != run[-1].col or
+                              b.lines[0].base - run[-1].lines[-1].base > 3 * max(b.body_size, 6)):
+            flush()
+        if piece:
+            run.append(b)
+        else:
+            flush()
+            out.append(b)
+    flush()
+    return out
+
+
+MULTI = re.compile(r"^\d{1,2}(\.\d{1,2})+\.?$")
+
+
+def _run_in(lines, body):
+    """Split "2.1. Dose. The dose was ..." into its emphasised title and the text that follows on the same line."""
+    words = [(w, l) for l in lines[:3] for w in l.words]
+    part = bool(words) and re.match(r"\d{1,2}\)$", words[0][0].text)      # "1) Data sets: ..." as the third level of I, A
+    if len(words) < 5 or not part and not MULTI.match(words[0][0].text):
+        return None
+    for mark in (lambda w: w.style.bold and not body.bold, lambda w: w.style.italic and not body.italic):
+        k = 1
+        while k < len(words) and mark(words[k][0]):
+            k += 1
+        title = " ".join(w.text for w, _ in words[1:k])
+        if 1 < k < len(words) and len(title) > 3 and title[0].isupper() and len(title) < 150 and (not part or title[-1] in ":."):
+            break
+    else:
+        return None
+    line = words[k][1]
+    if line is not words[k - 1][1]:                     # the title fills its line: that is an ordinary heading
+        return None
+    n = lines.index(line)
+    at = next(i for i, w in enumerate(line.words) if w is words[k][0])
+    if len(line.words) - at < 2 or title[-1] not in ".:" and len(words) - k < 6:
+        return None
+    a, z = Line(line.words[:at], line.page), Line(line.words[at:], line.page)
+    a.col = z.col = line.col
+    a.role = z.role = line.role
+    return lines[:n] + [a], [z] + lines[n + 1:]
+
+
+def _margins(lines):
+    """column -> its left and right edge, from the lines that reach them"""
+    cols = defaultdict(list)
+    for l in lines:
+        if isinstance(l, Line):
+            cols[l.col].append(l)
+    return {c: (sorted(l.x0 for l in ls)[len(ls) // 10], sorted(l.x1 for l in ls)[int(.9 * (len(ls) - 1))]) for c, ls in cols.items()}
 
 
 def _full(lines):
@@ -494,7 +593,8 @@ def _assemble(blocks, title, body, hy):
         if b.level:
             while stack[-1].level >= b.level:
                 stack.pop()
-            s = Section(plain(" ".join(b.text.split())), b.level, b.page + 1, bb, b.source, b.conf, parent=stack[-1])
+            name = " ".join(b.text.split())
+            s = Section(plain(name.rstrip(".:") if b.runin else name), b.level, b.page + 1, bb, b.source, b.conf, parent=stack[-1])
             stack[-1].children.append(s)
             stack.append(s)
             last_table, para, indents = None, None, []
@@ -552,7 +652,7 @@ def _captions(live):
                 return None
             b = live[j]
             if b.item is not None:
-                return j if isinstance(b.item, Figure) == is_fig(i) else None
+                return j if isinstance(b.item, Figure if is_fig(i) else Table) else None
             if b.level or b.nlines > 2 or CAPTION.match(b.text):
                 return None
         return None

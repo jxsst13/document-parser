@@ -13,6 +13,8 @@ right depth after aligning top levels; parent = filed under the right parent sec
 """
 import json, re, subprocess, sys
 
+LABEL = re.compile(r"^\s*(?:(?:section|appendix|annex|chapter|attachment)\s+)?(?:[IVXL]+|[A-Z]|\d+)(?:[-.](?:[A-Z]|\d+))*[.:)]?(?:\s+|$)", re.I)
+
 def run(path, strip, keep_toc=False):
     import document_parser.readers.pdf as X
     import pypdfium2 as P
@@ -32,7 +34,9 @@ def run(path, strip, keep_toc=False):
     marks = [m for m in marks if printed(m[1], m[2])]; d.close()
     if len(marks) < 8: return None
     if len([m for m in marks if m[0] == 1]) == 1: marks = [(l - 1, t, p) for l, t, p in marks if l > 1]
-    key = lambda t: norm(strip_number(t))
+    def key(t):                                 # bookmarks may leave out "II." or write "II-A" for "A."
+        u = LABEL.sub("", t, count=1)
+        return norm(u if len(norm(u)) > 2 else t)
     X.bookmarks = lambda d: []
     toc = X.read_toc; 
     def contents(pages):

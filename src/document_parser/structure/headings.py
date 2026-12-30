@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from copy import copy
 from difflib import SequenceMatcher
 
 from ..model import SUP_ON, plain
@@ -312,6 +313,49 @@ def _prominence(k):
     return 1.3 * caps + 1.0 * bold + .4 * under - .35 * italic + .3 * bool(color) + {"R": 1.5, "L": .6, "": 0}[fam]
 
 
+def _letter_scheme(live):
+    """Headings numbered I, II, III with A, B, C beneath: {index: depth}.
+
+    Initials ("I. Newton") and list items look the same one by one. So the Roman numbers have to run
+    from I without a gap, and the letters from A within one of them.
+    """
+    value = lambda r: sum(v * (-1 if any("IVXL".index(q) > "IVXL".index(c) for q in r[k + 1:k + 2]) else 1)
+                          for k, c in enumerate(r) for v in ({"I": 1, "V": 5, "X": 10, "L": 50}[c],))
+    roman, letter = [], []
+    for i, b in enumerate(live):
+        if b.item is not None or b.dead or b.nlines > 3 or len(b.text) > 180 or b.shared_row or not (b.distinct or b.apart):
+            continue
+        m = re.match(r"([A-Z]|[IVXL]+)\.\s+(\S.*)", b.text)
+        if not m or b.text[-1] in ";," or not re.search(r"[^\W\d_]{3}", m[2]) or not m[2][0].isupper():
+            continue
+        if re.fullmatch("[IVXL]+", m[1]):
+            roman.append((i, value(m[1])))
+        if len(m[1]) == 1:
+            letter.append((i, ord(m[1]) - 64))
+    chain, at = [], 0
+    for i, v in roman:
+        if v == at + 1 or at + 1 < v <= at + 3 and len(roman) > 2:      # some may be missed, or merged with a line above
+            chain.append(i)
+            at = v
+    if len(chain) < max(3, .6 * at) or live[chain[-1]].page == live[chain[0]].page and len(chain) < 4:
+        return {}
+    out = dict.fromkeys(chain, 1)
+    for a, z in zip(chain, chain[1:] + [len(live)]):
+        want = 1
+        for i, v in letter:
+            if a < i < z and v == want:
+                out[i] = 2
+                want += 1
+    after, want = 0, 1                       # "1) Data sets: ..." below a letter
+    for i, b in enumerate(live):
+        if i in out:
+            after, want = out[i], 1
+        elif b.item is None and b.runin and after >= 2 and b.text.startswith(f"{want})"):
+            out[i] = 3
+            want += 1
+    return out
+
+
 def _looks_like_heading(b, body):
     t = b.text
     if b.item is not None or b.dead or b.nlines > 3 or len(t) > 180 or CAPTION.match(t) or CITATION.search(t):
@@ -327,7 +371,7 @@ def _looks_like_heading(b, body):
         return False
     if t.endswith(":") and not (b.bold or b.size > body.size + .8):
         return False
-    return b.distinct
+    return b.distinct or b.apart and b.air and bool(BACK.match(t))
 
 
 def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
@@ -363,7 +407,7 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
         while len(num) > 1 and num[-1] == "0":
             num.pop()
         title = b.text[m.end():]
-        styled = _looks_like_heading(b, body)
+        styled = _looks_like_heading(b, body) or b.runin or depth == 1 and b.apart and b.air and len(title) < 120
         if i in anchored:
             w = 4.0
         elif not title[:1].isupper() or b.nlines > 3 or len(b.text) > 200 or b.shared_row:
@@ -382,6 +426,15 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
             continue
         numbered.append((i, tuple(num), w))
     chain = _number_chain(numbered)
+    lettered = _letter_scheme(live)
+    if len(lettered) <= len(chain):
+        lettered = {}
+    else:
+        chain = set()
+        # such headings may be set smaller than the text, and so are those beside them without a number
+        small = min(live[i].size for i in lettered)
+        shrunk = copy(body)
+        shrunk.size = min(small, body.size)
     nums = {i: len(n) for i, n, _ in numbered}
     for i, b in enumerate(live):
         if b.item is not None or b.dead:
@@ -389,6 +442,10 @@ def find_headings(blocks, body, marks, toc, n_pages, first_page_prose):
         ok = i in anchored or i in chain or bool(b.depth)
         if i in chain:
             b.depth = nums[i]
+        if i in lettered:
+            b.depth, ok = lettered[i], True
+        elif lettered and small <= b.size < body.size - .6 and b.bold and b.air and _caps(b.text):
+            ok = _looks_like_heading(b, shrunk)
         cover = b.page == 0 and n_pages > 2 and not first_page_prose        # typography and tags alike
         if not ok and b.tag and not cover and b.distinct and b.nlines <= 4 and b.text[-1] not in ".;," and not CAPTION.match(b.text) and not CITATION.search(b.text):
             ok = True

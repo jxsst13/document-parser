@@ -255,7 +255,7 @@ class _P:
         self.text, self.size, self.bold, self.italic, self.underline, self.page = text, size, bold, italic, under, page
         self.color = self.level = self.depth = 0
         self.item = self.tag = self.key = None
-        self.dead = self.shared_row = False
+        self.dead = self.shared_row = self.apart = self.runin = False
         self.air, self.source, self.conf, self.body_size, self.marker = True, "", 0., size, None
         self.nlines = 1 + len(text) // 95
         self.ilvl, self.style, self.notes = 0, "", ()
