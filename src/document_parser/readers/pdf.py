@@ -215,7 +215,7 @@ class _PageReader:
                 insets.setdefault(host.bbox, []).append((table, words))
                 self._use(words)
             elif not any(contains(box, grid.bbox) for box in self.table_boxes):
-                self._add_table(table, words)
+                self._add_table(table, words + T.add_heads_above(table, self.words, page.hrules))
 
     def _host_of(self, grid, grids):
         """The smallest grid around this one, if that is itself a table."""

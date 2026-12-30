@@ -67,3 +67,14 @@ def test_table_without_rules_whose_numbers_are_set_to_the_right():
             d.text(x - (len(c) * 5 if x > 200 else 0), 200 + 14 * k, c, 10)
     t, = parse(d.para(72, 360, LOREM).build()).tables
     assert [tuple(c for c in r if c) for r in t.grid] == rows and t.n_cols == 5
+
+
+def test_column_heads_between_a_longer_line_and_the_rules():
+    d = PDF().page().text(66, 95, "Table 2. Checks made at each visit").line(60, 102, 534, 102)
+    for x, head in zip((72, 280, 430), ("Check", "4 h", "24 h")):
+        d.text(x, 116, head, 10, "b")
+    for k, name in enumerate(("Weight", "Height", "Blood pressure", "Pulse")):
+        d.line(68, 120 + 14 * k, 530, 120 + 14 * k).text(72, 130 + 14 * k, name, 10).text(280 + 150 * (k % 2), 130 + 14 * k, "x", 10)
+    d.line(68, 176, 530, 176)
+    t, = parse(d.build()).tables
+    assert t.grid[0] == ["Check", "4 h", "24 h"] and t.header_rows == 1 and t.grid[2] == ["Height", "", "x"]

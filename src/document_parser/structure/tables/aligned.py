@@ -266,12 +266,48 @@ def tables_between_rules(page, words, taken):
         if table is None or len(group) < 3 and table.n_cols < 3 or _is_numbered_headings(table):
             continue
         table.bbox = (left, ys[0], right, ys[-1])
+        inside += add_heads_above(table, words, page.hrules)
         used.update(group)
         used.update(k for k, (y, start, end) in enumerate(rules) if ys[0] <= y <= ys[-1] and start > left - 4 and end < right + 4)
         used_words = set(map(id, inside))
         words = [w for w in words if id(w) not in used_words]
         found.append((table, inside))
     return found
+
+
+def add_heads_above(table, words, rules):
+    """Take in column heads that stand on top of a table, below a longer line; returns their words.
+
+    rules: horizontal lines as (y, x0, x1).
+    """
+    left, top, right, _ = table.bbox
+    above = max((y for y, start, end in merge_rules(rules) if y < top - 3 and start < left + 4 and end > right - 4), default=None)
+    if above is None or table.n_cols < 3:
+        return []
+    heads = [w for w in words if above < w.base < top + 2 and left - 12 < (w.x0 + w.x1) / 2 < right + 12]
+    rows = rows_of(heads)
+    are_heads = all(w.style.bold for w in heads) and all(len(split_row(row)) >= 3 for row in rows)             # no title or data
+    if not 1 <= len(rows) <= 4 or not are_heads or CAPTION.match(join_words(rows[0])):
+        return []
+    for cell in table.cells:
+        cell.row += len(rows)
+    for number, row in enumerate(rows):
+        parts = {}                               # column -> [last column, words]
+        for part in _place_in_columns(split_row(row), table.xs):
+            last, words_there = parts.setdefault(part.first, [part.last, []])
+            parts[part.first][0] = max(last, part.last)
+            words_there.extend(part.words)
+        col = 0
+        while col < table.n_cols:
+            last, words_there = parts.get(col, (col, []))
+            last = min([last] + [other - 1 for other in parts if other > col])
+            table.cells.append(Cell(number, col, cell_text(words_there) if words_there else "", 1, last - col + 1))
+            col = last + 1
+    table.cells.sort(key=lambda c: (c.row, c.col))
+    table.n_rows += len(rows)
+    table.header_rows = len(rows)
+    table.bbox = (left, above, right, table.bbox[3])
+    return heads
 
 
 def _rules_of_table(page, words, rules, first, used):

@@ -114,8 +114,10 @@ def _host(word, row):
     for other in row:
         size = other.style.size
         gap = word.x0 - other.x1
-        if other.sup and abs(word.base - other.base) < .12 * size and -.35 * size < gap < .2 * size:
-            return other                         # second glyph of an exponent such as −6
+        in_series = other.text.endswith(",") and len(word.text) <= 6           # "16, 17"
+        most = .6 if in_series else .2           # or the second glyph of an exponent, as in −6
+        if other.sup and abs(word.base - other.base) < .12 * size and -.35 * size < gap < most * size:
+            return other
         if _is_raised_beside(word, other) and -.35 * size < gap < .35 * size:
             return other
     for other in row:                            # in front of its host, as in "ᵃText"
