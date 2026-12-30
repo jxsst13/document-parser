@@ -6,7 +6,7 @@ from bisect import bisect_left
 from collections import defaultdict
 
 from ...model import Cell
-from ..layout import BULLET, join_words, rows_of
+from ..lines import BULLET, join_words, rows_of
 from ..titles import CAPTION
 from .cells import NUMERIC, cell_text, is_multi_part, rules_separate_single_rows, split_row, tidy
 from .grids import merge_rules

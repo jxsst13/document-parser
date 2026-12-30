@@ -4,7 +4,7 @@ import time
 
 import pytest
 from document_parser import from_dict, parse, parse_many, to_chunks, to_json
-from document_parser.structure.links import clean_url, holders
+from document_parser.structure.links import clean_url, text_holders
 from docxkit import docx, p
 from pdfkit import LOREM, PDF
 
@@ -17,7 +17,7 @@ def pdf(*texts, title="2 Dosing", first="1 Background"):
 
 
 def links(doc):
-    return [(l.text, l.url or l.section, l.source) for _, _, h in holders(doc) for l in h.links]
+    return [(l.text, l.url or l.section, l.source) for _, _, h in text_holders(doc) for l in h.links]
 
 
 def test_clickable_link_leads_to_the_section_at_its_target():

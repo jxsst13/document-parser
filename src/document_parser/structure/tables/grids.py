@@ -4,7 +4,7 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections import Counter, defaultdict
 
-from ..layout import rows_of
+from ..lines import rows_of
 from .cells import rules_separate_single_rows, split_row
 
 TOUCH = 3.0            # lines this close to each other cross

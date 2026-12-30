@@ -19,8 +19,8 @@ from ..model import Link, SUP_OFF, SUP_ON, Cell, Document, Figure, ListItem, Par
 from ..structure.contents import CONTENTS
 from ..structure.headings import find_headings
 from ..structure.titles import CAPTION
-from ..structure.layout import PLAIN
-from ..structure.links import clean_url, finish, holders, slugs
+from ..structure.lines import PLAIN
+from ..structure.links import clean_url, finish_links, set_anchors, text_holders
 from ..structure.tables import flatten
 from . import symbols
 
@@ -695,12 +695,12 @@ def _build(rd):
             stack[-1].blocks.append(ListItem(b.page, (), b.text, b.marker, min(b.ilvl, 8), links) if b.marker else Paragraph(b.page, (), b.text, links))
         home.update((n, stack[-1]) for n in b.names)
     d = Document(root, doc_title, rd.page, rd.warnings)
-    slugs(d)
-    for s, _, h in holders(d):                # so far .section held a bookmark
+    set_anchors(d)
+    for s, _, h in text_holders(d):                # so far .section held a bookmark
         for l in h.links:
             l.section = home[l.section].id if l.section in home and home[l.section] is not s else ""
         h.links = [l for l in h.links if l.url or l.section]
-    finish(d)
+    finish_links(d)
     return d
 
 

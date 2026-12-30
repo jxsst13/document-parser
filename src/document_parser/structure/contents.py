@@ -8,7 +8,7 @@ from difflib import SequenceMatcher
 from typing import NamedTuple, Optional
 
 from ..model import plain
-from .layout import join_words, rows_of
+from .lines import join_words, rows_of
 from .titles import CAPTION, norm, number_depth, strip_number
 
 # "Table of Contents", "List of Figures (continued)"

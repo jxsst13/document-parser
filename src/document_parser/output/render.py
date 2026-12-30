@@ -6,7 +6,7 @@ import os
 import re
 from urllib.parse import quote
 
-from ..structure.links import spans
+from ..structure.links import link_spans
 from ..model import SUP_OFF, SUP_ON, Table
 
 
@@ -25,7 +25,7 @@ def _linked(x, links, as_html=False):
     """The text of a paragraph, list item or cell, with its links written out."""
     esc = _html if as_html else _md
     out, at = [], 0
-    for a, z, l in spans(x.raw, x.links) if links and x.links else ():
+    for a, z, l in link_spans(x.raw, x.links) if links and x.links else ():
         to = "#" + quote(l.section, safe="-_") if l.section else l.url.replace("(", "%28").replace(")", "%29").replace("|", "%7C")
         words = esc(x.raw[a:z])
         out += [esc(x.raw[at:a]), f'<a href="{html.escape(to)}">{words}</a>' if as_html else

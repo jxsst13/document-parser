@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 
-from ..structure.links import slugs
+from ..structure.links import set_anchors
 from ..model import Cell, Document, Figure, Link, ListItem, Paragraph, Section, Table, plain
 from .render import _md, table_markdown, to_dict, to_markdown
 
@@ -79,7 +79,7 @@ def from_dict(d) -> Document:
     root.children = [section(s, root) for s in d["sections"]]
     doc = Document(root, d["title"], d["n_pages"], d["warnings"])
     if any(not s.id for s in doc.walk()):            # written by an older version
-        slugs(doc)
+        set_anchors(doc)
     return doc
 
 

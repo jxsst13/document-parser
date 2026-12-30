@@ -1,4 +1,4 @@
-"""Raster images and vector drawings."""
+"""Find the figures of a PDF page (raster images and vector drawings), and save them as PNG."""
 from __future__ import annotations
 
 import math
@@ -6,143 +6,142 @@ import os
 import struct
 import zlib
 
+from .pdf_page import area, overlap
 
 MAX_PIXELS = 12_000_000      # per picture; larger regions are rendered at a lower resolution
-
-
-def contains(a, b, pad=3):
-    return a[0] - pad <= b[0] and a[1] - pad <= b[1] and a[2] + pad >= b[2] and a[3] + pad >= b[3]
-
-
-def inside(w, bb):
-    x, y = (w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2
-    return bb[0] <= x <= bb[2] and bb[1] <= y <= bb[3]
-
-
-def _area(b):
-    return max(0, b[2] - b[0]) * max(0, b[3] - b[1])
-
-
-def _overlap(a, b):
-    return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+MAX_SIDE = 20_000            # pixels
+MAX_INK = 4000               # drawn shapes on a page; more than this is one dense plot
 
 
 def _cluster(boxes, gap):
-    """Union boxes that touch within `gap` points."""
-    boxes = [list(b) + [1] for b in boxes]
+    """Join boxes that touch within `gap` points. Returns [(joined box, number of boxes in it)]."""
+    groups = [[*box, 1] for box in boxes]
     changed = True
     while changed:
         changed = False
-        boxes.sort()
-        out = []
-        for b in boxes:
-            for o in reversed(out):
-                if b[0] <= o[2] + gap and b[2] >= o[0] - gap and b[1] <= o[3] + gap and b[3] >= o[1] - gap:
-                    o[0], o[1], o[2], o[3] = min(o[0], b[0]), min(o[1], b[1]), max(o[2], b[2]), max(o[3], b[3])
-                    o[4] += b[4]
-                    changed = True
-                    break
-            else:
-                out.append(b)
-        boxes = out
-    return boxes
+        groups.sort()
+        joined = []
+        for g in groups:
+            touching = next((o for o in reversed(joined) if g[0] <= o[2] + gap and g[2] >= o[0] - gap
+                             and g[1] <= o[3] + gap and g[3] >= o[1] - gap), None)
+            if touching is None:
+                joined.append(g)
+                continue
+            touching[:] = *_union(touching, g), touching[4] + g[4]
+            changed = True
+        groups = joined
+    return [(tuple(g[:4]), g[4]) for g in groups]
 
 
-def drawings(page, lats):
-    """Regions of vector artwork: curves, diagonals, and irregular box-and-line diagrams."""
-    ink = [b for b in page.ink if _area(b) < .9 * page.width * page.height]
-    if len(ink) > 4000:                        # a dense plot: one box is enough
-        ink = [(min(b[0] for b in ink), min(b[1] for b in ink), max(b[2] for b in ink), max(b[3] for b in ink), len(ink))]
-    out = []
-    for c in _cluster([b[:4] for b in ink], 12):
-        if c[4] >= 6 and c[2] - c[0] > 40 and c[3] - c[1] > 30 or c[4] >= 3 and _area(c) > 8000 or len(page.ink) > 4000:
-            out.append(tuple(c[:4]))
-    # boxes that the artwork overlaps belong to the drawing
-    grown = []
-    for d in out:
-        d = list(d)
-        for lat in lats:
-            b = lat.bbox
-            if _overlap(d, b) > .25 * min(_area(d), _area(b)) and _area(b) < 1.5 * _area(d) + 4000:
-                d = [min(d[0], b[0]), min(d[1], b[1]), max(d[2], b[2]), max(d[3], b[3])]
-        grown.append(tuple(d))
-    for lat in lats:
-        # many edges, few of them reaching across: a diagram, not a grid
-        xs, ys = {round(v[0] / 3) for v in lat.v}, {round(h[0] / 3) for h in lat.h}
-        w, h = lat.bbox[2] - lat.bbox[0], lat.bbox[3] - lat.bbox[1]
-        if len(xs) > 8 and len(ys) > 8:
-            cover = sum(v[2] - v[1] for v in lat.v) / (h * len(xs)) + sum(q[2] - q[1] for q in lat.h) / (w * len(ys))
-            if cover < .5:
-                grown.append(tuple(lat.bbox))
-    return [tuple(c[:4]) for c in _cluster(grown, 4)]
+def _union(a, b):
+    return min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
 
 
-def figures(page, draws, taken):
+def drawings(page, grids):
+    """Boxes of vector artwork: curves, diagonals, and irregular box-and-line diagrams."""
+    ink = [box for box in page.ink if area(box) < .9 * page.width * page.height]
+    is_plot = len(page.ink) > MAX_INK
+    if len(ink) > MAX_INK:                       # one box is enough
+        lefts, tops, rights, bottoms = zip(*ink)
+        ink = [(min(lefts), min(tops), max(rights), max(bottoms))]
+    found = []
+    for box, n_shapes in _cluster(ink, 12):
+        is_large = box[2] - box[0] > 40 and box[3] - box[1] > 30
+        if n_shapes >= 6 and is_large or n_shapes >= 3 and area(box) > 8000 or is_plot:
+            found.append(_with_boxes_of_drawing(box, grids))
+    found += [grid.bbox for grid in grids if _is_diagram(grid)]
+    return [box for box, _ in _cluster(found, 4)]
+
+
+def _with_boxes_of_drawing(drawing, grids):
+    """Boxes that the artwork overlaps belong to the drawing."""
+    for grid in grids:
+        shared = overlap(drawing, grid.bbox)
+        if shared > .25 * min(area(drawing), area(grid.bbox)) and area(grid.bbox) < 1.5 * area(drawing) + 4000:
+            drawing = _union(drawing, grid.bbox)
+    return drawing
+
+
+def _is_diagram(grid):
+    """Many edges, few of them reaching across: a box-and-line diagram, not a table."""
+    xs, ys = {round(x / 3) for x, _, _ in grid.v}, {round(y / 3) for y, _, _ in grid.h}
+    if len(xs) <= 8 or len(ys) <= 8:
+        return False
+    x0, y0, x1, y1 = grid.bbox
+    covered_down = sum(end - start for _, start, end in grid.v) / ((y1 - y0) * len(xs))
+    covered_across = sum(end - start for _, start, end in grid.h) / ((x1 - x0) * len(ys))
+    return covered_down + covered_across < .5
+
+
+def figures(page, drawing_boxes, table_boxes):
     """Final figure boxes on the page, tables excluded."""
-    full = page.width * page.height
-    imgs = [b for b in page.images if _area(b) > 900 and min(b[2] - b[0], b[3] - b[1]) > 14]
-    imgs = [(max(0, b[0]), max(0, b[1]), min(page.width, b[2]), min(page.height, b[3])) for b in imgs]
-    # full-page backgrounds would swallow all text
-    if page.words:
-        imgs = [b for b in imgs if _area(b) < .85 * full]
-    boxes = [tuple(c[:4]) for c in _cluster(imgs + list(draws), 3)]
-    return [b for b in boxes if _area(b) > 900 and not any(_overlap(b, t) > .5 * _area(b) for t in taken)]
+    images = []
+    for x0, y0, x1, y1 in page.images:
+        if area((x0, y0, x1, y1)) > 900 and min(x1 - x0, y1 - y0) > 14:
+            images.append((max(0, x0), max(0, y0), min(page.width, x1), min(page.height, y1)))
+    if page.words:                               # a background of the whole page would swallow all text
+        images = [box for box in images if area(box) < .85 * page.width * page.height]
+    return [box for box, _ in _cluster(images + drawing_boxes, 3)
+            if area(box) > 900 and not any(overlap(box, table) > .5 * area(box) for table in table_boxes)]
 
 
 def is_prose(rows):
     """Text over a picture that is page text (a watermark or letterhead lies behind it), not labels."""
-    long = 0
-    for r in rows:
-        run = best = 1
-        for a, b in zip(r, r[1:]):
+    n_sentences = 0
+    for row in rows:
+        run = longest = 1                        # words with ordinary spaces between them
+        for a, b in zip(row, row[1:]):
             run = run + 1 if b.x0 - a.x1 < .9 * b.style.size else 1
-            best = max(best, run)
-        long += best >= 7
-    return long >= 2 or sum(map(len, rows)) > 120
+            longest = max(longest, run)
+        n_sentences += longest >= 7
+    return n_sentences >= 2 or sum(map(len, rows)) > 120
 
 
-def _png(bitmap, path):
-    """Write a PDFium BGR(x)/grey bitmap without needing Pillow."""
-    w, h, stride, n = bitmap.width, bitmap.height, bitmap.stride, bitmap.n_channels
-    buf = memoryview(bitmap.buffer).cast("B")
-    pack, data = zlib.compressobj(6), []
-    for y in range(h):
-        row = bytes(buf[y * stride:y * stride + w * n])
-        if n > 1:
-            rgb = bytearray(w * 3)
-            rgb[0::3], rgb[1::3], rgb[2::3] = row[2::n], row[1::n], row[0::n]
-            row = bytes(rgb)
-        data.append(pack.compress(b"\0" + row))
-    data.append(pack.flush())
-
-    def chunk(t, d):
-        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
-    with open(path, "wb") as f:
-        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0 if n == 1 else 2, 0, 0, 0)) +
-                chunk(b"IDAT", b"".join(data)) + chunk(b"IEND", b""))
-
+# ---- saving ------------------------------------------------------------------------
 
 def save(pdf, document, pages, folder, dpi):
-    """Render every figure region to PNG, exactly as it looks on the page."""
+    """Render every figure to PNG, exactly as it looks on the page. pages: number -> Page."""
     os.makedirs(folder, exist_ok=True)
-    count = {}
-    for fig in document.figures:
-        p = pages[fig.page - 1]
-        k = count[fig.page] = count.get(fig.page, 0) + 1
-        x0, y0, x1, y1 = fig.bbox
-        # crop = margins (left, bottom, right, top) of the upright page
-        crop = (max(0, x0), max(0, p.height - y1), max(0, p.width - x1), max(0, y0))
-        page = pdf[fig.page - 1]
+    n_on_page = {}
+    for figure in document.figures:
+        k = n_on_page[figure.page] = n_on_page.get(figure.page, 0) + 1
+        page = pages[figure.page - 1]
+        x0, y0, x1, y1 = figure.bbox
+        # margins to cut off: left, bottom, right, top of the upright page
+        crop = left, bottom, right, top = max(0, x0), max(0, page.height - y1), max(0, page.width - x1), max(0, y0)
+        width, height = page.width - left - right, page.height - bottom - top
+        if width < 2 or height < 2:
+            continue
+        scale = min(dpi / 72, math.sqrt(MAX_PIXELS / (width * height)), MAX_SIDE / max(width, height))
+        path = os.path.join(folder, f"page{figure.page:04d}_{k}.png")
+        source = pdf[figure.page - 1]
         try:
-            extra = (p.turn * 90 - page.get_rotation()) % 360
-            if p.width - crop[0] - crop[2] < 2 or p.height - crop[1] - crop[3] < 2:
-                continue
-            wide, high = p.width - crop[0] - crop[2], p.height - crop[1] - crop[3]
-            scale = min(dpi / 72, math.sqrt(MAX_PIXELS / (wide * high)), 20000 / max(wide, high))
-            bm = page.render(scale=scale, crop=crop, rotation=extra)
-            path = os.path.join(folder, f"page{fig.page:04d}_{k}.png")
-            _png(bm, path)
-            bm.close()
-            fig.path = path
+            extra_rotation = (page.turn * 90 - source.get_rotation()) % 360
+            bitmap = source.render(scale=scale, crop=crop, rotation=extra_rotation)
+            _write_png(bitmap, path)
+            bitmap.close()
         finally:
-            page.close()
+            source.close()
+        figure.path = path
+
+
+def _write_png(bitmap, path):
+    """Write a PDFium BGR(x) or grey bitmap without needing Pillow."""
+    width, height, stride, n_channels = bitmap.width, bitmap.height, bitmap.stride, bitmap.n_channels
+    pixels = memoryview(bitmap.buffer).cast("B")
+    compressor, compressed = zlib.compressobj(6), []
+    for y in range(height):
+        row = bytes(pixels[y * stride:y * stride + width * n_channels])
+        if n_channels > 1:
+            rgb = bytearray(width * 3)
+            rgb[0::3], rgb[1::3], rgb[2::3] = row[2::n_channels], row[1::n_channels], row[0::n_channels]
+            row = bytes(rgb)
+        compressed.append(compressor.compress(b"\0" + row))                    # 0: the row is stored as it is
+    compressed.append(compressor.flush())
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    grey, true_color = 0, 2
+    header = struct.pack(">IIBBBBB", width, height, 8, grey if n_channels == 1 else true_color, 0, 0, 0)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", b"".join(compressed)) + chunk(b"IEND", b""))

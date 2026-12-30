@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from ...model import Cell, Table
-from ..layout import join_words, rows_of
+from ..lines import join_words, rows_of
 
 # "12.5%", "<0.001", "(3.4)", "-", "n/a"
 NUMERIC = re.compile(r"^[-+−–±(<>≤≥~$€£]*\d[\d.,:%)*†‡]*$|^[-–—]$|^n/?a$|^x$", re.I)

@@ -21,7 +21,7 @@ def run(path, strip, keep_toc=False):
     from document_parser import parse
     from document_parser.readers.pdf_extract import Extractor, bookmarks
     from document_parser.structure.titles import CAPTION, norm, number_depth, strip_number
-    from document_parser.structure.layout import rows_of
+    from document_parser.structure.lines import rows_of
     d = P.PdfDocument(path); marks = bookmarks(d); d.close()
     marks = [m for m in marks if not CAPTION.match(m[1]) and len(norm(strip_number(m[1]))) > 2]
     # wrapper entries ("protocol-v2.pdf") are not headings: keep those printed on their page

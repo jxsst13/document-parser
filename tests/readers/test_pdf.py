@@ -30,8 +30,8 @@ def test_scanned_page_is_reported():
 
 
 def test_undecodable_font_is_reported():
-    from document_parser.readers.pdf import ODD
-    assert ODD.findall("ᴤ꞉ok≥µ\ufffd") == ["ᴤ", "ꞏ"[:0] or "\ua789", "\ufffd"]
+    from document_parser.readers.pdf import ODD_LETTERS
+    assert ODD_LETTERS.findall("ᴤ꞉ok≥µ\ufffd") == ["ᴤ", "\ua789", "\ufffd"]
 
 
 @pytest.mark.parametrize("images", ["ignore", "reference"])
@@ -85,7 +85,7 @@ def test_black_shape_in_a_drawing_is_not_a_redaction():
 
 
 def test_bold_is_read_from_the_font_file_when_the_pdf_hides_the_name(monkeypatch):
-    from document_parser.readers import pdf_extract as X
+    from document_parser.readers import pdf_fonts as X
     assert all(X.NAMELESS.match(n) for n in ("CIDFont+F3".split("+")[-1], "F1", "TT2", "CIDFont"))
     assert not any(X.NAMELESS.match(n) for n in ("Times-Bold", "Futura", "TimesNewRomanPSMT", "Font Awesome"))
 
@@ -100,6 +100,6 @@ def test_bold_is_read_from_the_font_file_when_the_pdf_hides_the_name(monkeypatch
         return get
     for style, want in ((0, (False, False)), (1, (True, False)), (2, (False, True)), (3, (True, True))):
         monkeypatch.setattr(X.R, "FPDFFont_GetFontData", file(style))
-        assert X._own_style(None) == want
+        assert X.style_in_font_file(None) == want
     monkeypatch.setattr(X.R, "FPDFFont_GetFontData", file(3, b"junk"))
-    assert X._own_style(None) == (False, False)
+    assert X.style_in_font_file(None) == (False, False)

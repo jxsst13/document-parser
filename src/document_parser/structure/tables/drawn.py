@@ -5,7 +5,7 @@ from bisect import bisect_left
 from typing import NamedTuple
 
 from ...model import Cell
-from ..layout import join_words, rows_of
+from ..lines import join_words, rows_of
 from .aligned import table_from_text
 from .cells import cell_text, is_multi_part, tidy
 
