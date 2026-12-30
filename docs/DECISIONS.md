@@ -87,7 +87,7 @@ reasoning and not on a measurement.
 
 ## How it was tested
 
-- 95 public documents, long and formally structured, in four groups. Research papers came later, see below.
+- 95 public study protocols from ClinicalTrials.gov, in four groups. Research papers came later, see below.
   Later groups were first run unseen, and those first numbers are the ones reported.
   After the last group's first run, fixes were made with some of those files in view: a contents page with two number columns,
   names on a cover page, small "References" headings, a font wrongly decoded, line-by-line shading.
@@ -133,7 +133,7 @@ Accepting those would turn ordinary short lines into headings. What was fixed:
 
 - Fonts without a real name ("CIDFont+F3"): bold and italic are now read from the embedded font file.
 - Line numbers on pages with only a few lines were left in the text.
-- Numbers of a reference list could be taken for line numbers and lost. This was also wrong in one of the earlier long documents.
+- Numbers of a reference list could be taken for line numbers and lost. This was also wrong in one of the study protocols.
 - Tables without any ruled lines, with numbers set to the right, were broken into pieces and their values scrambled.
 - When main sections and sub-sections look exactly the same, Introduction, Methods, Results and Discussion are placed above the others. This is the
   one rule that relies on English words. It applies only when at least three of the four are there, and only if numbers, bookmarks and contents page say nothing.

@@ -64,19 +64,19 @@ and each section has the `id` they point to. Each search chunk has its `section_
 
 ## Measured
 
-On public PDFs of two kinds, long formally structured reports and research papers (arXiv, medRxiv), on 4 cores. Other kinds may score differently.
+On public PDFs of two kinds, study protocols (ClinicalTrials.gov) and research papers (arXiv, medRxiv), on 4 cores. Other kinds may score differently.
 
 | | |
 | --- | --- |
 | One document, 154 pages | 3 s, 50 MB |
 | 4 large documents at once, 1,033 pages | 6 s, about 260 MB for all processes together |
-| 95 long documents, 7,453 pages, 4 at a time | 41 s, none failed |
+| 95 study protocols, 7,453 pages, 4 at a time | 41 s, none failed |
 | 39 research papers, 778 pages, 4 at a time | 12 s, 190 MB, none failed |
 
 Headings, first run on documents never used while building (reference: the bookmarks in the PDF, which
 are hidden from the parser here, as are accessibility tags; in normal use both help):
 
-| Long reports | found | right level | right parent |
+| Study protocols, ClinicalTrials.gov | found | right level | right parent |
 | --- | --- | --- | --- |
 | Section numbers as published (6 files, 475 headings) | 97.7% | 95.3% | 93.1% |
 | Same files, numbers erased, contents page available | 98.3% | 93.6% | 91.0% |
