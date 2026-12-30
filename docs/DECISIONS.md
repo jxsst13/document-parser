@@ -8,8 +8,8 @@ reasoning and not on a measurement.
 - **Rejected:** layout models (Docling and similar), or an LLM per page.
 - **Evidence:** the target was 150 pages in under a minute, four documents at once within 2 GB, no GPU. This takes 2.5 s and
   60 MB for 154 pages. A digital PDF already states exact positions, fonts and lines; a model guesses them back from pixels.
-- **Not measured:** Docling was not run side by side, because its models could not be downloaded in the build environment.
-  Docling now has an optional heading hierarchy setting, which addresses its flat headings but not its time or memory.
+- **Compared:** Docling 2.159 and PyMuPDF (`pymupdf4llm` 2.3) were run afterwards on the same files, see "Compared with Docling and PyMuPDF" below.
+  Docling reads some forms and title pages better, but needs about 100 times the time and more than 50 times the memory.
 - **Weak point:** scanned pages give nothing, and unusual layouts need a rule where a model might generalise.
 
 ## 2. PDFium (`pypdfium2`) instead of PyMuPDF
@@ -97,6 +97,46 @@ reasoning and not on a measurement.
   headings that are not bookmarked are not counted against the result; bold labels are the usual cause.
 - Two protocols that never had numbers were checked by hand: 28 of 36 headings found on the first run, 32 after the fixes.
 - 159 automated tests, 88% line coverage, on Python 3.9, 3.12 and 3.13.
+
+## Compared with Docling and PyMuPDF
+
+Same machine, 4 cores, no GPU, OCR off, Docling with its heading hierarchy option on (it is off by default).
+
+One protocol of 154 pages, each tool alone:
+
+| | time | peak memory |
+| --- | --- | --- |
+| This library | 3 s | 59 MB |
+| PyMuPDF | 26 s | 384 MB |
+| Docling | 306 s, plus 9 s to load its models | 3.4 GB |
+
+Headings, six protocols, 475 headings, bookmarks removed from the files. "Level" and "parent" are shares of the headings found.
+Every tool may start at any level; the shift that suits it best is used.
+
+| | found | right level | right parent |
+| --- | --- | --- | --- |
+| Section numbers as published: this library | 98.3% | 94.6% | 92.5% |
+| PyMuPDF | 97.7% | 56.9% | 21.1% |
+| Docling | 98.3% | 89.3% | 78.8% |
+| Numbers erased from the pages: this library | 98.3% | 78.2% | 79.0% |
+| PyMuPDF | 96.6% | 57.3% | 21.4% |
+| Docling | 96.2% | 53.6% | 42.0% |
+
+- These numbers favour this library a little: some of its fixes were made with these files in view.
+- Here the numbers were blanked in the PDF itself, which leaves odd gaps in front of the titles on the contents page. That is why
+  the result is lower than the 93.6% above, where they were removed after reading.
+
+Seven pages that this library gets wrong, judged by eye. The others got the single page, this library the whole document:
+
+| page | closest to the original |
+| --- | --- |
+| NCT04838912 p. 5, italic sub-headings | Docling; this library misses one |
+| NCT01371656 p. 38, form with tick boxes | Docling; this library loses the boxes |
+| NCT03992170 p. 1, title table | Docling and PyMuPDF; this library splits the title and stops early |
+| NCT01480180 p. 16, dense sideways schedule | this library; the others scramble it |
+| NCT04478981 p. 18, sideways side label | this library, slightly |
+| NCT04145518 p. 18, flow diagram | none; all lose the flow |
+| NCT04877990 p. 166, table over two pages with footnote letters | mixed; the others place the letters right, this library joins the pages |
 
 ## Security
 
