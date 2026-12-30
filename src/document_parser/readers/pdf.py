@@ -9,7 +9,9 @@ from collections import Counter, defaultdict
 import pypdfium2 as pdfium
 
 from ..model import Document, Figure, ListItem, Paragraph, Section, Table, plain
-from ..structure.headings import CAPTION, TocEntry, find_headings, norm, read_toc
+from ..structure.contents import TocEntry, read_toc
+from ..structure.headings import find_headings
+from ..structure.titles import CAPTION, norm
 from ..structure.layout import BULLET, PLAIN, Line, find_columns, join_words, page_lines, rows_of, strip_furniture, strip_line_numbers
 from ..structure.links import attach_pdf, finish, slugs
 from ..structure.tables import aligned_regions, can_stitch, flatten, from_lattice, highlighted_row, lattices, ruled_regions, stitch, _sideways

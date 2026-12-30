@@ -1,7 +1,8 @@
 """Headings, their levels, and contents pages."""
 import pytest
 from document_parser import parse
-from document_parser.structure.headings import NUMBER, _number_chain, number_depth
+from document_parser.structure.headings import _best_sequence
+from document_parser.structure.titles import NUMBER, number_depth
 from pdfkit import LOREM, PDF, md, report
 
 SECTIONS = [(1, "1", "Introduction"), (2, "1.1", "Background"), (3, "1.1.1", "Disease burden"), (3, "1.1.2", "Current care"),
@@ -96,8 +97,8 @@ def test_number_depth(text, depth):
 
 def test_number_chain_outvotes_a_wrong_early_number():
     items = [(0, ("23",), 1.6), (1, ("1",), 1.6), (2, ("1", "1"), 2), (3, ("2",), 1.6), (4, ("7", "5"), .8), (5, ("2", "1"), 2), (6, ("3",), 1.6)]
-    assert _number_chain(items) == {1, 2, 3, 5, 6}
-    assert _number_chain([]) == set()
+    assert _best_sequence(items) == {1, 2, 3, 5, 6}
+    assert _best_sequence([]) == set()
 
 
 def test_number_regex_ignores_abbreviations():

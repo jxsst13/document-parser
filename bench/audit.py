@@ -14,7 +14,7 @@ def words(s):
 def one(path, blind):
     import document_parser.readers.pdf as X
     from document_parser import parse
-    from document_parser.structure.headings import norm, strip_number
+    from document_parser.structure.titles import norm, strip_number
     import pypdfium2 as P
     from document_parser.readers.pdf_extract import bookmarks
     doc = P.PdfDocument(path); marks = bookmarks(doc); doc.close()
@@ -33,7 +33,7 @@ def one(path, blind):
         key = lambda t: norm(strip_number(t))
         got = {}
         for s in d.walk(): got.setdefault(key(s.title), []).append(s)
-        from document_parser.structure.headings import CAPTION
+        from document_parser.structure.titles import CAPTION
         real = [m for m in marks if not CAPTION.match(m[1])]
         [(m, got[key(m[1])][0]) for m in real if key(m[1]) in got]
         # parent agreement: is the heading filed under the same parent as in the bookmarks?

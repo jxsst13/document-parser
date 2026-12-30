@@ -16,7 +16,9 @@ from collections import Counter
 from xml.etree import ElementTree as ET
 
 from ..model import Link, SUP_OFF, SUP_ON, Cell, Document, Figure, ListItem, Paragraph, Section, Table, plain
-from ..structure.headings import CAPTION, CONTENTS, find_headings
+from ..structure.contents import CONTENTS
+from ..structure.headings import find_headings
+from ..structure.titles import CAPTION
 from ..structure.layout import PLAIN
 from ..structure.links import clean_url, finish, holders, slugs
 from ..structure.tables import flatten
