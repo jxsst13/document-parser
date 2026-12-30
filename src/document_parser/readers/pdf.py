@@ -14,7 +14,7 @@ from ..structure.headings import find_headings
 from ..structure.titles import CAPTION, norm
 from ..structure.layout import BULLET, PLAIN, Line, find_columns, join_words, page_lines, rows_of, strip_furniture, strip_line_numbers
 from ..structure.links import attach_pdf, finish, slugs
-from ..structure.tables import aligned_regions, can_stitch, flatten, from_lattice, highlighted_row, lattices, ruled_regions, stitch, _sideways
+from ..structure import tables as T
 from . import pdf_figures as F
 from .pdf_extract import MAX_CHARS, Extractor, bookmarks
 
@@ -183,7 +183,7 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
         warnings.append(f"Unreadable characters on page(s) {_ranges(odd)}: a font in the file maps its letters to the "
                         "wrong characters, so copying text from any viewer gives the same result.")
     marks = [TocEntry(t, "", 0, level=l, page=p) for l, t, p in bookmarks(doc)]
-    lats = [lattices(p) for p in pages]
+    lats = [T.find_grids(p) for p in pages]
     strip_line_numbers(pages)
     if not keep_headers:
         strip_furniture(pages, [[g.bbox for g in ls] for ls in lats])
@@ -200,8 +200,8 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
         nested = {}                         # outer bbox -> [(inner bbox, text)]
         for lat in sorted(ls, key=lambda q: area(q.bbox)):
             holes = nested.get(lat.bbox, ())
-            t, inside = from_lattice(lat, words, hy.vocab, p.side, p.turn, bool(p.black), holes)
-            if t is None or t.n_rows == 1 and highlighted_row(p, lat.bbox):
+            t, inside = T.table_from_grid(lat, words, hy.vocab, p.side, p.turn, bool(p.black), holes)
+            if t is None or t.n_rows == 1 and T.highlighted_row(p, lat.bbox):
                 continue
             outer = [q for q in ls if q is not lat and F.contains(q.bbox, lat.bbox, 1) and area(q.bbox) > 1.15 * area(lat.bbox)
                      and len(q.h) + len(q.v) > 4]
@@ -209,8 +209,8 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
             if outer:
                 host = min(outer, key=lambda q: area(q.bbox))
                 # only a table proper is worth nesting, and only in something that is itself a table
-                if t.n_rows > 1 and t.n_cols > 1 and from_lattice(host, words, None)[0] is not None:
-                    nested.setdefault(host.bbox, []).append((lat.bbox, flatten(t)))
+                if t.n_rows > 1 and t.n_cols > 1 and T.table_from_grid(host, words, None)[0] is not None:
+                    nested.setdefault(host.bbox, []).append((lat.bbox, T.flatten(t)))
                     words = [w for w in words if id(w) not in ids]
                     continue
             if any(F.contains(q, lat.bbox) for q in taken):
@@ -232,7 +232,7 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
                 slots.append(Figure(p.index + 1, bb, text=plain("\n".join(label))))
             elif label:                              # the picture is unwanted, what it says is not lost
                 slots.append(Paragraph(p.index + 1, bb, "Text in figure: " + "; ".join(label)))
-        for t, ws in ruled_regions(p, words, taken + figs):
+        for t, ws in T.tables_between_rules(p, words, taken + figs):
             ids = set(map(id, ws))
             words = [w for w in words if id(w) not in ids]
             taken.append(t.bbox)
@@ -241,7 +241,7 @@ def _parse(doc, images, image_dir, dpi, keep_headers, only):
         rows = rows_of(words)
         if rows:
             gut, _ = find_columns(rows, min(w.x0 for w in words), max(w.x1 for w in words))
-            for t, ws in aligned_regions(p, words, gut):
+            for t, ws in T.aligned_tables(words, gut):
                 ids = set(map(id, ws))
                 words = [w for w in words if id(w) not in ids]
                 slots.append(t)
@@ -326,7 +326,7 @@ def _turned_text(p, taken):
     free = lambda ws: [w for w in ws if not any(F.inside(w, bb) for bb in taken)]
     out = []
     for q in range(4):
-        out += _sideways([w for w in free(p.side) if w.style.angle == q] , p.turn) if any(w.style.angle == q for w in free(p.side)) else []
+        out += T.sideways_lines([w for w in free(p.side) if w.style.angle == q] , p.turn) if any(w.style.angle == q for w in free(p.side)) else []
     for r in rows_of(free(p.flipped))[::-1]:
         out.append(" ".join(w.text for w in reversed(r)))
     return [t for t in out if re.search(r"\w", t)]
@@ -582,8 +582,8 @@ def _assemble(blocks, title, body, hy):
                 if last_table is not None and it.page == last_table.pages[-1] + 1 and \
                         all(s.size < body.size - .4 or s.page == it.page - 1 and s.size < body.size + .1 and s.nlines <= 2 and len(since) <= 2 for s in since) and \
                         (not it.caption or CONT.search(it.caption) or it.caption == last_table.caption) and \
-                        can_stitch(last_table, it):
-                    stitch(last_table, it)
+                        T.continues(last_table, it):
+                    T.join(last_table, it)
                     since = []
                     continue
                 last_table, since = it, []

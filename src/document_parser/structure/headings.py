@@ -122,10 +122,10 @@ def looks_like_heading(b, body):
     text = b.text
     if b.item is not None or b.dead or b.shared_row or b.nlines > 3 or len(text) > 180:
         return False
-    if CAPTION.match(text) or CITATION.search(text) or BULLET.match(text.split()[0]) or text.count(SUP_ON) > 1:
-        return False
     n_letters = sum(c.isalpha() for c in text)
     if n_letters < 3 or n_letters < .45 * len(text.replace(" ", "")):
+        return False
+    if CAPTION.match(text) or CITATION.search(text) or BULLET.match(text.split()[0]) or text.count(SUP_ON) > 1:
         return False
     if b.nlines == 1 and b.air and b.size > body.size - 2 and is_capitals(text) and main_section(text) not in (None, "abstract"):
         return True                              # DISCUSSION on a line of its own needs no bold type
