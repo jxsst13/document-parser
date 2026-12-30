@@ -237,7 +237,7 @@ def _number_column(page, on_left, tables):
     by_edge = defaultdict(list)
     for w in page.words:
         in_table = any(x0 <= w.x0 <= x1 and y0 <= w.base <= y1 for x0, y0, x1, y1 in tables)
-        if w.text.isdigit() and len(w.text) <= 5 and not in_table:
+        if w.text.isdecimal() and len(w.text) <= 5 and not in_table:
             by_edge[round((w.x1 if on_left else w.x0) / 4)].append(w)
     if not by_edge:
         return None

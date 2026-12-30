@@ -31,6 +31,31 @@ def test_flat_contents_page_falls_back_to_type_size():
     assert got(parse(report(SECTIONS, contents="flat", numbers=False).build())) == want(False)
 
 
+def test_chapters_whose_indent_moves_stay_chapters():
+    x = {1: 72, 2: 100, 3: 126}
+    indents = [80 if lv == 1 and int(n) > 3 else x[lv] for lv, n, _ in SECTIONS]
+    assert got(parse(report(SECTIONS, contents=indents, numbers=False, styles=SAME).build())) == want(False)
+
+
+def test_sections_whose_indent_moves_stay_on_their_level():
+    x = {1: 72, 2: 100, 3: 126}
+    indents = [108 if lv == 2 and int(n[0]) > 2 else x[lv] for lv, n, _ in SECTIONS]
+    assert got(parse(report(SECTIONS, contents=indents, numbers=False, styles=SAME).build())) == want(False)
+
+
+def test_front_matter_further_left_than_the_chapters_does_not_join_them():
+    sections = [(1, "", "Synopsis"), (1, "", "Abbreviations")] + [(lv + 1, "", t) for lv, _, t in SECTIONS]
+    doc = parse(report(sections, contents="indent", numbers=False, styles={lv: (12, "b") for lv in range(1, 5)}).build())
+    assert got(doc) == [(1, "Synopsis"), (1, "Abbreviations")] + want(False)
+
+
+def test_second_indent_counts_even_if_most_entries_are_chapters():
+    names = ["Aims", "Plan", "Staff", "Sites", "Drugs", "Risks", "Costs", "Data", "Ethics", "Audit"]
+    sections = [s for t in names for s in ((1, "", f"{t} overview"), (1, "", f"{t} details"), (1, "", f"{t} review"), (2, "", f"{t} example"))]
+    doc = parse(report(sections, contents="indent", numbers=False, styles=SAME).build())
+    assert got(doc) == [(lv, t) for lv, _, t in sections]
+
+
 def test_contents_page_is_not_repeated_in_the_output():
     md = parse(report(SECTIONS, contents="indent").build()).to_markdown()
     assert "....." not in md and md.count("Disease burden") == 1

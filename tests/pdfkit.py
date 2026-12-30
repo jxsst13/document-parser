@@ -128,7 +128,7 @@ LOREM = ("Participants will be assessed at every visit for safety and for effica
 
 
 def report(sections, contents=None, per_page=3, numbers=True, styles=None):
-    """A plain report. sections: [(level, number, title)]; contents: None | 'indent' | 'flat'."""
+    """A plain report. sections: [(level, number, title)]; contents: None | 'indent' | 'flat' | the x of each entry."""
     styles = styles or {1: (16, "b"), 2: (13, "b"), 3: (11, "b")}
     d = PDF()
     d.page().text(150, 200, "A Study of Something", 24, "b")
@@ -136,9 +136,12 @@ def report(sections, contents=None, per_page=3, numbers=True, styles=None):
     if contents:
         d.page().text(72, 80, "Table of Contents", 14, "b")
         for k, (lv, n, t) in enumerate(sections):
-            x = 72 + (18 * (lv - 1) if contents == "indent" else 0)
+            x = contents[k] if isinstance(contents, list) else 72 + (18 * (lv - 1) if contents == "indent" else 0)
             s = label(n, t)
-            d.text(x, 110 + 15 * k, s + " " + "." * (90 - len(s)), 10).text(530, 110 + 15 * k, str(k // per_page + 1), 10)
+            y = 110 + 15 * (k % 40)
+            if k and k % 40 == 0:
+                d.page()
+            d.text(x, y, s + " " + "." * (90 - len(s)), 10).text(530, y, str(k // per_page + 1), 10)
     for k, (lv, n, t) in enumerate(sections):
         if k % per_page == 0:
             d.page().text(72, 40, "Confidential", 8).text(500, 760, f"Page {k // per_page + 1}", 8)

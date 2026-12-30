@@ -115,7 +115,7 @@ def _aligned_entries(rows):
 def _is_contents_page(rows, hits, previous_was_one, printed, page):
     has_title = any(CONTENTS.match(r.text.strip()) for r in rows[:12])
     dotted = sum(1 for r in hits if r.dotted)
-    numbers = [int(r.page) for r in hits if r.page.isdigit()]
+    numbers = [int(r.page) for r in hits if r.page.isdecimal()]
     rising = sum(1 for a, b in zip(numbers, numbers[1:]) if b >= a) >= .75 * max(1, len(numbers) - 1)
     enough = dotted >= 3 and dotted >= .5 * len(hits) or (has_title or previous_was_one) and len(hits) >= 3
     if not rising or not enough:
@@ -170,15 +170,16 @@ def _set_levels(entries):
     if not entries:
         return
     indents = _indents(entries)
+    ranks = list(range(1, len(indents) + 1))
 
     def rank(entry):
         """1 for the outermost indent, 2 for the next one ..."""
-        return max(1, bisect_right(indents, entry.x0))
+        return ranks[max(0, bisect_right(indents, entry.x0) - 1)]
     outermost = [i for i, e in enumerate(entries) if rank(e) == 1]
     if len(indents) > 2 and len(outermost) > 1 and outermost[-1] == len(outermost) - 1:
         # Outermost entries that never come back once the next level begins are front matter
         # printed without a number; they are not the parents of all that follows.
-        del indents[1]
+        del indents[1], ranks[-1]
 
     depths_at = defaultdict(Counter)             # indent rank -> the depths its section numbers state
     for e in entries:
@@ -188,6 +189,8 @@ def _set_levels(entries):
     n_numbered = sum(sum(depths.values()) for depths in depths_at.values())
     if n_numbered < .25 * len(entries) and len(entries) > 7:
         depths_at = {}                           # "Appendix 1" among unnumbered entries: trust the indents
+    if not depths_at:
+        ranks = _join_shifted_indents(entries, indents)
 
     looks = Counter((e.size, e.bold) for e in entries)
     styles = sorted((look for look, n in looks.items() if n >= max(1, .02 * len(entries))), reverse=True)
@@ -201,8 +204,8 @@ def _set_levels(entries):
         elif depths_at:
             # unnumbered entries sit beside numbered ones of the same rank
             beside = depths_at.get(rank(e))
-            e.level = beside.most_common(1)[0][0] if beside and len(indents) > 1 else 1
-        elif len(indents) > 1:
+            e.level = beside.most_common(1)[0][0] if beside and ranks[-1] > 1 else 1
+        elif ranks[-1] > 1:
             e.level = rank(e)
         elif 2 <= len(styles) <= 5:
             e.level = 1 + sum(1 for look in styles if look > (e.size, e.bold))
@@ -223,10 +226,38 @@ def _indents(entries):
     enough = max(2, .015 * len(entries))
     solid = [g for g in groups if len(g) >= enough and g[0] < edges[0] + 200] or groups[:1]
     one_shared = max(map(len, solid)) > .88 * len(entries) > 17
-    mostly_outermost = len(solid[0]) > .7 * len(entries) > 14
+    second = max(map(len, solid[1:]), default=0)
+    mostly_outermost = len(solid[0]) > .7 * len(entries) > 14 and second < max(8, .1 * len(entries))
     if one_shared or mostly_outermost:
         solid = solid[:1]
     return [g[0] - 1.5 for g in solid]
+
+
+def _join_shifted_indents(entries, indents):
+    """The rank of each indent, 1 for the outermost. Two neighbours share a rank if they are one level that moved.
+
+    An indent can move from one contents page to the next, or where chapter 10 needs more room than chapter 9.
+    Then the entries on the inner one never come below an entry on the outer one. For the chapters themselves,
+    the outer one stops for good where the inner one starts, and both hold the same deeper indents.
+    """
+    at = [max(0, bisect_right(indents, e.x0) - 1) for e in entries]
+    below = [Counter() for _ in indents]         # for each indent, the indents its entries come directly below
+    enclosing = []
+    for indent in at:
+        while enclosing and enclosing[-1] >= indent:
+            enclosing.pop()
+        below[indent][enclosing[-1] if enclosing else None] += 1
+        enclosing.append(indent)
+
+    ranks = [1] * len(indents)
+    for inner in range(1, len(indents)):
+        outer = inner - 1
+        never_below = outer > 0 and below[inner][outer] <= .05 * at.count(inner)
+        first_inner, last_outer = at.index(inner), len(at) - 1 - at[::-1].index(outer)
+        takes_over = first_inner > last_outer and any(below[deeper][outer] >= 2 and below[deeper][inner] >= 2
+                                                      for deeper in range(inner + 1, len(indents)))
+        ranks[inner] = ranks[outer] + (0 if never_below or takes_over else 1)
+    return ranks
 
 
 # ---- matching entries to text blocks ------------------------------------------
@@ -254,7 +285,7 @@ def match_entries(entries, blocks, n_pages):
         if not key:
             continue
         page = entry.page
-        if page is None and entry.label.isdigit():
+        if page is None and entry.label.isdecimal():
             page = int(entry.label) + offset
         places = [p for p in by_title.get(key, ()) if p not in used] or \
                  [p for p in by_bare_title.get(norm(strip_number(entry.title)), ()) if p not in used]
@@ -304,7 +335,7 @@ def _page_offset(entries, blocks, by_title):
     """Difference between the page numbers as printed and the pages of the file."""
     offsets = Counter()
     for e in entries:
-        if e.page is None and e.label.isdigit():
+        if e.page is None and e.label.isdecimal():
             for place in by_title.get(norm(e.title), ()):
                 offsets[blocks[place.block].page - int(e.label)] += 1
     return offsets.most_common(1)[0][0] if offsets else 0

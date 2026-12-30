@@ -30,6 +30,13 @@ def test_margin_line_numbers_are_removed():
     assert "Sentence c runs on across the page as plain body text Sentence d" in md(d)
 
 
+def test_raised_or_circled_digits_in_the_margin_do_no_harm():
+    d = PDF().page()
+    for k in range(12):
+        d.text(60, 80 + 16 * k, "\xb2", 11).text(100, 80 + 16 * k, f"Sentence {'abcdefghijkl'[k]} of the text", 11)
+    assert "Sentence c of the text" in md(d)
+
+
 def numbered_lines(per_page, step=1):
     d, n = PDF(), 0
     for k in per_page:

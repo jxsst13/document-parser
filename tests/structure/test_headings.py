@@ -30,6 +30,28 @@ def test_without_numbers_type_size_gives_levels():
     assert got(parse(report(SECTIONS, numbers=False).build())) == want(False)
 
 
+def uneven(*wrong):
+    """A contents page that indents these titles one step too far."""
+    return [72 + 18 * (lv - 1 + (t in wrong)) for lv, _, t in SECTIONS]
+
+
+def test_clear_type_corrects_an_uneven_contents_page():
+    wrong = uneven("Rationale", "Dose rationale", "Sample size")
+    assert got(parse(report(SECTIONS, contents=wrong, numbers=False).build())) == want(False)
+
+
+def test_contents_page_stands_where_one_style_serves_two_levels():
+    wrong = uneven("Rationale", "Dose rationale", "Sample size")
+    two_levels = {1: (16, "b"), 2: (12, "b"), 3: (12, "b")}
+    levels = dict((t, lv) for lv, t in got(parse(report(SECTIONS, contents=wrong, numbers=False, styles=two_levels).build())))
+    assert (levels["Overview"], levels["Screening period"], levels["Rationale"]) == (2, 3, 3)
+
+
+def test_a_single_exception_on_the_contents_page_stands():
+    levels = dict((t, lv) for lv, t in got(parse(report(SECTIONS, contents=uneven("Dose rationale"), numbers=False).build())))
+    assert levels["Dose rationale"] == 3 and levels["Rationale"] == 2
+
+
 def test_bookmarks_give_levels():
     r = report(SECTIONS, numbers=False, styles=SAME)
     for k, (lv, _, t) in enumerate(SECTIONS):

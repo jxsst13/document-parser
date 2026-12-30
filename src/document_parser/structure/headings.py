@@ -230,7 +230,7 @@ def _step_cost(before, number):
 
 def _sortable(number):
     """('4', '2', 'B') -> ((0, 4), (0, 2), (1, 66)): digits by value, letters after them."""
-    return tuple((0, int(part)) if part.isdigit() else (1, ord(part[0])) for part in number)
+    return tuple((0, int(part)) if part.isdecimal() else (1, ord(part[0])) for part in number)
 
 
 def _letter_scheme(blocks):
@@ -356,7 +356,7 @@ def _levels_from_evidence(blocks, headings, anchored):
                 b.level = 0                      # let style decide
         elif anchor_level:
             _set(b, anchor_level, anchor_source, .97 if anchor_source == "bookmark" else .95)
-        elif b.tag and b.tag[1:].isdigit():
+        elif b.tag and b.tag[1:].isdecimal():
             _set(b, int(b.tag[1:]), "tag", .9)
 
     with_level = [blocks[i] for i in headings if blocks[i].level]
@@ -365,6 +365,8 @@ def _levels_from_evidence(blocks, headings, anchored):
         for b in with_level:                     # documents that start at H2
             b.level = tag_levels.index(b.level) + 1
 
+    if any(b.source == "toc" for b in with_level):
+        _even_out_contents_levels(with_level)
     levels_of = defaultdict(Counter)
     for b in with_level:
         levels_of[b.key][b.level] += 1
@@ -373,6 +375,45 @@ def _levels_from_evidence(blocks, headings, anchored):
         level, n = levels.most_common(1)[0]
         known[style] = (level, n / sum(levels.values()))
     return known
+
+
+def _even_out_contents_levels(headings):
+    """Give headings that look the same one level where the contents page is uneven but the type is clear.
+
+    Indents can shift from one contents page to the next, or stand elsewhere for entries without a number.
+    The type decides only if every level in use has a style of its own: a document may well use one style
+    for two levels, and then the contents page is all there is.
+    """
+    listed, stated = defaultdict(Counter), defaultdict(Counter)                # style -> levels: from the contents, from numbers
+    for b in headings:
+        if b.source in ("toc", "number"):
+            (listed if b.source == "toc" else stated)[b.key][b.level] += 1
+    number_level = {style: next(iter(levels)) for style, levels in stated.items() if len(levels) == 1 and sum(levels.values()) >= 2}
+    usual = {style: levels.most_common(1)[0] for style, levels in listed.items() if sum(levels.values()) >= 3}
+    shifts = Counter()                           # how much deeper numbers place a style than the contents page does
+    for style in usual.keys() & number_level.keys():
+        shifts[number_level[style] - usual[style][0]] += sum(listed[style].values())
+    shift = shifts.most_common(1)[0][0] if shifts else 0
+    level_of = {style: max(1, number_level.get(style, level + shift)) for style, (level, _) in usual.items()}
+
+    n_listed = sum(sum(levels.values()) for levels in listed.values())
+    n_usual = sum(n for _, n in usual.values())
+    n_with_style = sum(sum(listed[style].values()) for style in usual)
+    if n_with_style < .8 * n_listed or not .6 * n_with_style <= n_usual <= .9 * n_with_style:
+        return                                   # too uneven to learn from, or a few exceptions, which may well be meant
+    levels_in_use = Counter()
+    for levels in listed.values():
+        levels_in_use.update(levels)
+    common = {level for level, n in levels_in_use.items() if n >= .1 * n_listed}
+    sizes = sorted({style.size for style in level_of})
+    n_size_steps = 1 + sum(1 for a, b in zip(sizes, sizes[1:]) if b - a >= .9)
+    if min(n_size_steps, len(set(level_of.values()))) < max(2, len(common)):
+        return                                   # one size serves two levels
+    if any(a.size - b.size >= .9 and level_of[a] >= level_of[b] for a in level_of for b in level_of):
+        return                                   # larger type further down: the type is not clear
+    for b in headings:
+        if b.source == "toc" and b.key in level_of:
+            b.level = level_of[b.key]
 
 
 def _split_contents_levels(blocks, listed, anchored):
@@ -386,11 +427,13 @@ def _split_contents_levels(blocks, listed, anchored):
     uses = defaultdict(Counter)                  # contents level -> how often each style appears on it
     for i in listed:
         uses[anchored[i][0]][blocks[i].key] += 1
+    main_level = {style: max(uses, key=lambda level: uses[level][style]) for styles in uses.values() for style in styles}
     rank = rank_styles(blocks, listed)
     sublevel = {}                                # (contents level, style) -> 0, 1, 2 ... within that level
     for level, styles in uses.items():
         enough = max(3, .05 * sum(styles.values()))
-        solid = [style for style, n in styles.items() if n >= enough]
+        # a style that mostly stands on another level is misplaced here, not a level of its own
+        solid = [style for style, n in styles.items() if n >= enough and (main_level[style] == level or n > .5 * uses[main_level[style]][style])]
         if len(uses) == 1:                       # no indentation at all: go by rank
             ranks = {rank[style] for style in solid}
             for style in styles:
